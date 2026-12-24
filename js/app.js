@@ -11,6 +11,8 @@ const DEMO = new URLSearchParams(location.search).has('demo');
 
 const RUOLI = ['PRESIDENTE','VICE PRESIDENTE','SEGRETERIA','TESORIERE','CONSIGLIERE','RESP. MEZZI','RESP. AIB','RESP. APP','VOLONTARIO'];
 const RUOLI_OPERATIVI = ['Caposquadra','Autista','Operatore','4° Uomo (Affiancamento)'];
+const SEDE_LEGALE_NOE = 'Via Luigi Padronetti s.n.c., 02100 Rieti (RI)';
+const CF_NOE = '90041090573';
 const TIPI_SERVIZIO = ['Turno in Caserma','Pattugliamento','Pattugliamento AIB','Assistenza alla Popolazione','Supporto alla Popolazione','Manutenzione Mezzi','Manutenzione Sede','Segreteria','Altro'];
 const LIMITE_PDF_BYTE = 650 * 1024;      // documento Firestore max 1 MiB, base64 +33%
 const LIMITE_FOTO_BYTE = 220 * 1024;     // dopo compressione
@@ -326,7 +328,7 @@ function mostraApp() {
       <img class="logo" src="assets/logo-noe.png" alt="Logo N.O.E. Rieti">
       ${profilo?.foto ? `<img class="foto-utente" src="${profilo.foto}" alt="Foto di ${esc(profilo.nome || 'volontario')}">` : ''}
     </div>
-    <div><h1>N.O.E. RIETI 210</h1><div class="sotto">Protezione Civile — Codice 210</div></div>
+    <div><h1>N.O.E. RIETI 210</h1><div class="sotto">Protezione Civile — Codice 210<br><span class="sede-legale">Sede legale: ${SEDE_LEGALE_NOE} · C.F. ${CF_NOE}</span></div></div>
     <div class="spazio"></div>
     <div class="utente-chip">${esc(profilo?.nome || '')}<br><span class="muted">${esc(ruolo())}</span></div>
     <button class="btn piccolo" id="esci">Esci</button>
@@ -338,7 +340,7 @@ function mostraApp() {
       <img src="assets/logo-noe.png" alt="N.O.E. Rieti">
       <img src="assets/logo-pc-lazio.png" alt="Protezione Civile Regione Lazio">
       <img src="assets/logo-regione-lazio.png" alt="Regione Lazio">
-      <div>Nucleo Operativo Emergenza Rieti — Protezione Civile Regione Lazio</div>
+      <div>Nucleo Operativo Emergenza Rieti — Protezione Civile Regione Lazio<br>Sede legale: ${SEDE_LEGALE_NOE} · C.F. ${CF_NOE}</div>
     </footer>
   </main>
   <nav class="nav-bassa" id="nav-mobile"></nav>`;
@@ -413,6 +415,7 @@ async function vistaPanoramica() {
       </div>
       <h2>NUCLEO OPERATIVO EMERGENZA RIETI</h2>
       <div>PROTEZIONE CIVILE — CODICE 210</div>
+      <div class="sede-legale">Sede legale: ${SEDE_LEGALE_NOE} · C.F. ${CF_NOE}</div>
     </section>
     ${compleanni.length ? `<div class="carta compleanno"><span class="torta">🎂</span><div><strong>Auguri ${compleanni.map(v => esc(v.nome)).join(', ')}!</strong><br>Buon compleanno da tutto il N.O.E. Rieti 210.</div></div>` : ''}
     ${registrazioniInAttesa ? `<div class="carta"><strong>${registrazioniInAttesa} registrazione/i in attesa di approvazione.</strong>
@@ -1094,6 +1097,7 @@ async function generaPdfReport(periodo, servizi, rifornimenti) {
   centro('NUCLEO OPERATIVO EMERGENZA RIETI', 16, true);
   centro('PROTEZIONE CIVILE — CODICE 210', 13, true);
   centro('Protezione Civile Regione Lazio', 11);
+  centro(`Sede legale: ${SEDE_LEGALE_NOE} · C.F. ${CF_NOE}`, 10);
   y += 6; centro('REPORT MENSILE DI ATTIVITÀ', 15, true);
   centro(nomeMese.toUpperCase(), 13, true);
   doc.setDrawColor(11, 31, 58); doc.rect(56, y, W - 112, 52);
@@ -1174,13 +1178,16 @@ async function vistaReport() {
     if (r.fileUrl?.startsWith('data:application/pdf')) {
       // Timbra anche i report archiviati con la filigrana, senza modificare l'originale
       try {
-        const { PDFDocument, rgb } = await import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm');
+        const { PDFDocument, rgb, StandardFonts } = await import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm');
         const pdf = await PDFDocument.load(r.fileUrl.split(',')[1], { ignoreEncryption: true });
         const img = await pdf.embedJpg(await (await fetch('assets/logo-noe-grigio-report.jpg')).arrayBuffer());
+        const font = await pdf.embedFont(StandardFonts.Helvetica);
         for (const pagina of pdf.getPages()) {
           const { width, height } = pagina.getSize();
           const lw = Math.min(470, width * 0.8), lh = lw * 592 / 683;
           pagina.drawImage(img, { x: (width - lw) / 2, y: (height - lh) / 2, width: lw, height: lh, opacity: 0.20 });
+          const intestazione = `N.O.E. Rieti 210 · Sede legale: ${SEDE_LEGALE_NOE} · C.F. ${CF_NOE}`;
+          pagina.drawText(intestazione, { x: (width - font.widthOfTextAtSize(intestazione, 8)) / 2, y: 24, size: 8, font, color: rgb(0.25, 0.32, 0.45) });
         }
         scaricaBlob(new Blob([await pdf.save()], { type: 'application/pdf' }), r.fileName || `report-${r.periodo}.pdf`);
       } catch { scaricaBase64(r.fileUrl, r.fileName || 'report.pdf'); }
