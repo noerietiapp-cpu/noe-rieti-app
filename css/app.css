@@ -145,3 +145,5 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 .testata-logo-foto .foto-utente{width:52px;height:52px;justify-self:end}
 .testata .utente-chip{text-align:center}
 .testata #esci{align-self:center}
+
+.testata-logo-foto img.logo{justify-self:start}
