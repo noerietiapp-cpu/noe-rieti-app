@@ -149,17 +149,36 @@ async function avvia() {
     return mostraApp();
   }
   if (!configPronta) return mostraConfigMancante();
-  const appMod = await import('https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js');
-  fbAuth = await import('https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js');
-  fs = await import('https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js');
+  let appMod;
+  try {
+    [appMod, fbAuth, fs] = await Promise.all([
+      import('https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js'),
+      import('https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js'),
+      import('https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js')
+    ]);
+  } catch (e) {
+    appEl.innerHTML = intestazioneLogin() + `<div class="avviso">
+      <strong>Connessione lenta o assente.</strong><br>
+      Non riesco a raggiungere il servizio di accesso. Controlla la connessione e riprova.</div>
+      <p><button class="btn" onclick="location.reload()">Riprova</button></p></div>`;
+    return;
+  }
   const app = appMod.initializeApp(firebaseConfig);
   auth = fbAuth.getAuth(app);
   db = fs.getFirestore(app);
   fbAuth.onAuthStateChanged(auth, async user => {
     if (!user) { utente = null; profilo = null; return mostraLogin(); }
     utente = { uid: user.uid, email: user.email };
-    const snap = await fs.getDoc(fs.doc(db, 'users', user.uid));
-    profilo = snap.exists() ? snap.data() : null;
+    try {
+      const snap = await fs.getDoc(fs.doc(db, 'users', user.uid));
+      profilo = snap.exists() ? snap.data() : null;
+    } catch (e) {
+      appEl.innerHTML = intestazioneLogin() + `<div class="avviso">
+        <strong>Connessione lenta o assente.</strong><br>
+        Accesso riuscito, ma non riesco a leggere il tuo profilo. Riprova tra poco.</div>
+        <p><button class="btn" onclick="location.reload()">Riprova</button></p></div>`;
+      return;
+    }
     if (!profilo?.approvato) return mostraInAttesa();
     mostraApp();
   });
