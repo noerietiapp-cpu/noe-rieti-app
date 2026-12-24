@@ -478,6 +478,7 @@ async function vistaFeedback() {
 
 function badgeStatoMezzo(stato) {
   const cfg = {
+    'In servizio': ['operativo', 'M7 14c1.5 2 8.5 2 10 0'],
     'Operativo': ['operativo', 'M7 14c1.5 2 8.5 2 10 0'],
     'In manutenzione': ['manutenzione', 'M7 15h10'],
     'Fuori servizio': ['fuori-servizio', 'M7 16c1.5-2 8.5-2 10 0']
@@ -506,7 +507,7 @@ const CONFIG = {
     ordina:(a,b) => String(b.data).localeCompare(String(a.data)) },
   mezzi: { titolo:'Mezzi', crea:() => isManager(), elimina:() => isSuper(), modifica:() => isSuper(),
     campi:[['nome','Nome','text',1],['targa','Targa','text'],['km','Km attuali','number'],['carburante','Carburante','text'],
-      ['stato','Stato','select',0,['Operativo','In manutenzione','Fuori servizio']],
+      ['stato','Stato','select',0,['In servizio','In manutenzione','Fuori servizio']],
       ['scadenzaAssicurazione','Scadenza assicurazione','date'],['scadenzaRevisione','Scadenza revisione','date'],
       ['scadenzaTagliando','Scadenza tagliando','date'],['scadenzaBollo','Scadenza bollo','date'],
       ['foto','Foto','foto'],['note','Note','textarea']],
