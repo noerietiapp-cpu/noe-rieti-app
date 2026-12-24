@@ -421,6 +421,16 @@ async function vistaPanoramica() {
 }
 
 // ---------- feedback mensile obbligatorio ----------
+function periodoFeedback() { return oggi().slice(0, 7); }
+function idFeedbackMese() { return `${utente.uid}_${periodoFeedback()}`; }
+async function controllaFeedback() {
+  if (DEMO || !utente) { feedbackMeseInviato = true; feedbackBloccante = false; return; }
+  try {
+    const snap = await fs.getDoc(fs.doc(db, 'feedback', idFeedbackMese()));
+    feedbackMeseInviato = snap.exists();
+  } catch { feedbackMeseInviato = false; }
+  feedbackBloccante = !feedbackMeseInviato && new Date().getDate() > 20 && !isCreatore();
+}
 async function vistaFeedback() {
   if (feedbackMeseInviato === null) await Promise.race([controllaFeedback(), new Promise(resolve => setTimeout(resolve, 8000))]).catch(() => {});
   const periodo = periodoFeedback();
