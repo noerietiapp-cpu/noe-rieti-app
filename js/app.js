@@ -413,7 +413,7 @@ async function vistaPanoramica() {
     </div>
     ${turni.length ? `<h3>Servizi aperti</h3>` + turni.map(t => schedaTurno(t)).join('') : ''}
     ${scadenze.length ? `<h3>Scadenze mezzi vicine</h3><div class="carta">` +
-      scadenze.map(s => `<p>⚠ <strong>${esc(s.mezzo)}</strong> — ${esc(s.tipo)}: ${esc(s.data)}</p>`).join('') + `</div>` : ''}
+      scadenze.map(s => `<p class="attenzione">⚠ <strong>${esc(s.mezzo)}</strong> — ${esc(s.tipo)}: ${esc(s.data)}</p>`).join('') + `</div>` : ''}
     <h3>Ultimi avvisi</h3>
     ${bacheca.slice(0, 3).map(a => `<div class="scheda"><h3>${esc(a.titolo)}</h3><p>${esc(a.testo)}</p>
       <p class="muted">${esc(a.autore || '')} · ${esc(a.dataPubblicazione || '')}</p></div>`).join('') || '<p class="muted">Nessun avviso.</p>'}`;
