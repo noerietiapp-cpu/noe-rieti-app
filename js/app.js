@@ -225,8 +225,30 @@ function mostraLogin(messaggio = '') {
   $('#form-login').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
-    try { await fbAuth.signInWithEmailAndPassword(auth, f.get('email'), f.get('password')); }
-    catch { const el = $('#errore'); el.hidden = false; el.textContent = 'Email o password non corretti.'; }
+    const email = String(f.get('email') || '').trim().toLowerCase();
+    const password = String(f.get('password') || '');
+    const pulsante = e.target.querySelector('button[type="submit"]');
+    const el = $('#errore');
+    el.hidden = true;
+    pulsante.disabled = true;
+    pulsante.textContent = 'Accesso in corso…';
+    try {
+      await Promise.race([
+        fbAuth.signInWithEmailAndPassword(auth, email, password),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout-accesso')), 20000))
+      ]);
+    } catch (err) {
+      el.hidden = false;
+      el.textContent = err?.message === 'timeout-accesso'
+        ? 'Accesso troppo lento: controlla la connessione e riprova.'
+        : err?.code === 'auth/too-many-requests'
+          ? 'Troppi tentativi: aspetta qualche minuto e riprova.'
+          : err?.code === 'auth/network-request-failed'
+            ? 'Connessione assente o instabile: riprova tra poco.'
+            : 'Email o password non corretti.';
+      pulsante.disabled = false;
+      pulsante.textContent = 'Entra';
+    }
   };
   $('#vai-registrazione').onclick = mostraRegistrazione;
   $('#password-dimenticata').onclick = async () => {
