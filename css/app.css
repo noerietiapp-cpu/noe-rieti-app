@@ -147,3 +147,5 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 .testata #esci{align-self:center}
 
 .testata-logo-foto img.logo{justify-self:start}
+
+.testata-logo-foto{grid-template-columns:1fr 1fr}.testata-logo-foto>span{display:none}
