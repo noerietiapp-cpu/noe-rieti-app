@@ -1,6 +1,6 @@
 // Service worker minimale: cache della sola interfaccia (mai dati personali).
 // L'app funziona da link, senza installazione obbligatoria.
-const CACHE = 'noe-rieti-210-v11';
+const CACHE = 'noe-rieti-210-v12';
 const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/firebase-config.js',
   'manifest.webmanifest', 'assets/logo-noe.png', 'assets/logo-pc-lazio.png',
   'assets/logo-regione-lazio.png', 'assets/icon-192.png'];
@@ -14,9 +14,12 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  e.respondWith(fetch(e.request).then(res => {
-    const copy = res.clone();
-    caches.open(CACHE).then(c => c.put(e.request, copy));
-    return res;
-  }).catch(() => caches.match(e.request)));
+  e.respondWith(caches.match(e.request).then(cached => {
+    const network = fetch(e.request).then(res => {
+      const copy = res.clone();
+      caches.open(CACHE).then(c => c.put(e.request, copy));
+      return res;
+    });
+    return cached || network;
+  }));
 });

@@ -153,10 +153,13 @@ async function avvia() {
   if (!configPronta) return mostraConfigMancante();
   let appMod;
   try {
-    [appMod, fbAuth, fs] = await Promise.all([
-      import('https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js'),
-      import('https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js'),
-      import('https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js')
+    [appMod, fbAuth, fs] = await Promise.race([
+      Promise.all([
+        import('https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js'),
+        import('https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js'),
+        import('https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js')
+      ]),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout-avvio')), 15000))
     ]);
   } catch (e) {
     appEl.innerHTML = intestazioneLogin() + `<div class="avviso">
@@ -172,7 +175,7 @@ async function avvia() {
     if (!user) { utente = null; profilo = null; return mostraLogin(); }
     utente = { uid: user.uid, email: user.email };
     try {
-      const snap = await fs.getDoc(fs.doc(db, 'users', user.uid));
+      const snap = await Promise.race([fs.getDoc(fs.doc(db, 'users', user.uid)), new Promise((_, reject) => setTimeout(() => reject(new Error('timeout-profilo')), 15000))]);
       profilo = snap.exists() ? snap.data() : null;
     } catch (e) {
       appEl.innerHTML = intestazioneLogin() + `<div class="avviso">
@@ -182,7 +185,7 @@ async function avvia() {
       return;
     }
     if (!profilo?.approvato) return mostraInAttesa();
-    await controllaFeedback();
+    await Promise.race([controllaFeedback(), new Promise(resolve => setTimeout(resolve, 8000))]).catch(() => {});
     if (feedbackBloccante) sezione = 'feedback';
     mostraApp();
   });
@@ -417,7 +420,7 @@ async function vistaPanoramica() {
 
 // ---------- feedback mensile obbligatorio ----------
 async function vistaFeedback() {
-  if (feedbackMeseInviato === null) await controllaFeedback();
+  if (feedbackMeseInviato === null) await Promise.race([controllaFeedback(), new Promise(resolve => setTimeout(resolve, 8000))]).catch(() => {});
   const periodo = periodoFeedback();
   let elenco = '';
   if (isCreatore()) {
