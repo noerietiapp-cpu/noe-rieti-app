@@ -187,6 +187,13 @@ async function avvia() {
       return;
     }
     if (!profilo?.approvato) return mostraInAttesa();
+    try {
+      const volSnap = await Promise.race([
+        fs.getDocs(fs.query(fs.collection(db, 'volontari'), fs.where('email', '==', user.email), fs.limit(1))),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout-foto')), 8000))
+      ]);
+      if (!volSnap.empty) profilo.foto = volSnap.docs[0].data().foto || profilo.foto;
+    } catch {}
     await Promise.race([controllaFeedback(), new Promise(resolve => setTimeout(resolve, 8000))]).catch(() => {});
     if (feedbackBloccante) sezione = 'feedback';
     mostraApp();
@@ -315,7 +322,10 @@ const VOCI_ALTRO = [
 function mostraApp() {
   appEl.innerHTML = `
   <header class="testata">
-    <img class="logo" src="assets/logo-noe.png" alt="Logo N.O.E. Rieti">
+    <div class="marchio-utente">
+      <img class="logo" src="assets/logo-noe.png" alt="Logo N.O.E. Rieti">
+      ${profilo?.foto ? `<img class="foto-utente" src="${profilo.foto}" alt="Foto di ${esc(profilo.nome || 'volontario')}">` : ''}
+    </div>
     <div><h1>N.O.E. RIETI 210</h1><div class="sotto">Protezione Civile — Codice 210</div></div>
     <div class="spazio"></div>
     <div class="utente-chip">${esc(profilo?.nome || '')}<br><span class="muted">${esc(ruolo())}</span></div>
