@@ -925,7 +925,7 @@ const DOCUMENTI_STATICI = [
   { titolo: 'Manuale Operativo N.O.E. Rieti 210', file: 'documenti/Manuale_Operativo_NOE_Rieti_210.pdf' },
   { titolo: 'Modulo 1 — Dimissioni Socio Volontario', file: 'documenti/Modulo_1_Dimissioni_Socio_Volontario_NOE_Rieti.pdf' },
   { titolo: 'Modulo 2 — Dimissioni Carica Consiglio Direttivo', file: 'documenti/Modulo_2_Dimissioni_Carica_Consiglio_Direttivo_NOE_Rieti.pdf' },
-  { titolo: 'Richiesta Articolo 39', file: 'documenti/Richiesta_Articolo_39_NOE_Rieti.pdf' }
+  { titolo: 'Richiesta Articolo 39', file: 'documenti/Richiesta_Articolo_39_NOE_Rieti_v2.pdf' }
 ];
 async function vistaDocumentazione() {
   const documenti = await leggiSezione('documentazione');
