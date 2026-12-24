@@ -126,3 +126,7 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 @media(max-width:520px){.volontario-top img.foto{height:160px;max-height:160px}}
 
 .volontario-top img.foto{margin:0}
+
+.foto-volontario{height:180px;overflow:hidden;border-radius:.8rem}
+.foto-volontario img.foto{width:100%;height:100%;max-height:none;object-fit:cover;margin:0;display:block}
+@media(max-width:520px){.foto-volontario{height:160px}}

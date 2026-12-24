@@ -717,7 +717,7 @@ async function vistaVolontari() {
         const sensibili = isManager();
         return `<article class="scheda">
           <div class="volontario-top">
-            ${v.foto ? `<img class="foto" style="max-width:140px" src="${v.foto}" alt="Foto ${esc(v.nome)}">` : '<div></div>'}
+            ${v.foto ? `<div class="foto-volontario"><img class="foto" src="${v.foto}" alt="Foto ${esc(v.nome)}"></div>` : '<div></div>'}
             <div class="medaglie-box"><strong>Corsi</strong>${medaglieHtml(v)}</div>
           </div>
           <h3>${esc(v.nome)} <span class="badge giallo">${esc(v.ruolo || '')}</span></h3>
