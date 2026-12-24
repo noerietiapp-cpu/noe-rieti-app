@@ -132,3 +132,5 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 @media(max-width:520px){.foto-volontario{height:160px}}
 
 .sede-legale{font-size:.72rem;color:var(--muted)}
+
+.testata{flex-wrap:wrap}.testata-sede{width:100%;text-align:center}
