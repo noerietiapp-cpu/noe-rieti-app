@@ -673,6 +673,7 @@ async function vistaRubrica() {
   $('#cerca').oninput = e => disegna(e.target.value);
 }
 const DOCUMENTI_STATICI = [
+  { titolo: 'Manuale Operativo N.O.E. Rieti 210', file: 'documenti/Manuale_Operativo_NOE_Rieti_210.pdf' },
   { titolo: 'Modulo 1 — Dimissioni Socio Volontario', file: 'documenti/Modulo_1_Dimissioni_Socio_Volontario_NOE_Rieti.pdf' },
   { titolo: 'Modulo 2 — Dimissioni Carica Consiglio Direttivo', file: 'documenti/Modulo_2_Dimissioni_Carica_Consiglio_Direttivo_NOE_Rieti.pdf' }
 ];
