@@ -492,7 +492,7 @@ const CONFIG = {
       ['kmFinali','Km finali','number'],['operatori','Operatori','textarea'],['motivazione','Motivazione','textarea'],['noteChiusura','Note fine servizio','textarea']],
     scheda:r => `<h3>${esc(r.data)} · ${esc(r.tipo||'Servizio')}</h3>
       <p>${esc(r.oraInizio||'')}–${esc(r.oraFine||'')} (${fmtOre(durataOre(r.oraInizio,r.oraFine))}) · ${esc(r.mezzo||'Senza mezzo')}
-      ${r.kmIniziali!==''&&r.kmIniziali!=null?`· km ${esc(r.kmIniziali)} → ${esc(r.kmFinali)}`:''}</p>
+      ${r.kmIniziali!==''&&r.kmIniziali!=null?`· km ${esc(r.kmIniziali)} → ${esc(r.kmFinali)}${r.kmPercorsi!==''&&r.kmPercorsi!=null?` (${esc(r.kmPercorsi)} km percorsi)`:''}`:(r.kmPercorsi!==''&&r.kmPercorsi!=null?`· ${esc(r.kmPercorsi)} km percorsi`:'')}</p>
       <p>${esc(r.operatori||'')}</p><p class="muted">${esc(r.motivazione||'')}</p>
       ${r.noteChiusura?`<p class="muted">${esc(r.noteChiusura)}</p>`:''}`,
     ordina:(a,b) => String(b.data).localeCompare(String(a.data)) },
