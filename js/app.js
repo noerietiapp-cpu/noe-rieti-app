@@ -99,7 +99,7 @@ function scaricaBase64(dataUrl, nome) {
 const COLLEZIONI = { bacheca:'bacheca', volontari:'volontari', turni:'turni',
   disponibilita:'disponibilita', storico:'storico', mezzi:'mezzi',
   rifornimenti:'rifornimenti', gps:'gps', rubrica:'rubrica',
-  documentazione:'documentazione', report:'archivio', feedback:'feedback' };
+  documentazione:'documentazione', documentiRespApp:'documentiRespApp', report:'archivio', feedback:'feedback' };
 
 async function leggiSezione(nome, forza = false) {
   if (DEMO) return DATI_DEMO[nome] || [];
@@ -679,6 +679,13 @@ const DOCUMENTI_STATICI = [
 ];
 async function vistaDocumentazione() {
   const documenti = await leggiSezione('documentazione');
+  // Documenti riservati: letti solo dal Creatore App (RESP. APP),
+  // gli altri ruoli non li vedono e le regole Firestore li negano.
+  let riservati = [];
+  if (isCreatore()) {
+    try { riservati = await leggiSezione('documentiRespApp', true); } catch (e) { riservati = []; }
+  }
+  const tuttiCaricati = [...riservati.map(d => ({ ...d, riservato: true })), ...documenti];
   $('#contenuto').innerHTML = `
     <div class="riga"><h2>Documentazione</h2><div class="spazio"></div>
     ${isManager() ? '<button class="btn" id="carica-doc">+ Carica documento</button>' : ''}</div>
@@ -688,21 +695,21 @@ async function vistaDocumentazione() {
       .map(d => `<article class="scheda"><h3>${esc(d.titolo)}</h3>
         <div class="azioni"><a class="btn piccolo" href="${d.file}" target="_blank" rel="noopener">Apri</a>
         <a class="btn secondario piccolo" href="${d.file}" download>Scarica</a></div></article>`);
-    const caricati = documenti.filter(d => (d.titolo || '').toLowerCase().includes(filtro.toLowerCase()))
+    const caricati = tuttiCaricati.filter(d => (d.titolo || '').toLowerCase().includes(filtro.toLowerCase()))
       .map(d => `<article class="scheda"><h3>${esc(d.titolo)}</h3>
-        <p class="muted">${esc(d.dataCaricamento || '')} · ${esc(d.fileName || '')}</p>
+        <p class="muted">${d.riservato ? '<span class="badge giallo">Solo Responsabile App</span> ' : ''}${esc(d.dataCaricamento || '')} · ${esc(d.fileName || '')}</p>
         <div class="azioni">
           <button class="btn piccolo" data-apri="${d.id}">Apri</button>
           <button class="btn secondario piccolo" data-scarica="${d.id}">Scarica</button>
-          ${isManager() ? `<button class="btn pericolo piccolo" data-elimina="${d.id}">Elimina</button>` : ''}
+          ${isManager() && !d.riservato ? `<button class="btn pericolo piccolo" data-elimina="${d.id}">Elimina</button>` : ''}
         </div></article>`);
     $('#lista').innerHTML = [...statici, ...caricati].join('') || '<p class="muted">Nessun documento.</p>';
     document.querySelectorAll('[data-scarica]').forEach(b => b.onclick = () => {
-      const d = documenti.find(x => x.id === b.dataset.scarica);
+      const d = tuttiCaricati.find(x => x.id === b.dataset.scarica);
       scaricaBase64(d.fileUrl, d.fileName || 'documento.pdf');
     });
     document.querySelectorAll('[data-apri]').forEach(b => b.onclick = () => {
-      const d = documenti.find(x => x.id === b.dataset.apri);
+      const d = tuttiCaricati.find(x => x.id === b.dataset.apri);
       const w = window.open(); w.document.write(`<iframe src="${d.fileUrl}" style="border:0;width:100%;height:100vh"></iframe>`);
     });
     document.querySelectorAll('[data-elimina]').forEach(b => b.onclick = async () => {
