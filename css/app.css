@@ -120,3 +120,7 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 
 .volontario-top{margin-bottom:.9rem}
 .volontario-top img.foto{height:100%}
+
+.volontario-top{overflow:hidden}
+.volontario-top img.foto{height:180px;max-height:180px}
+@media(max-width:520px){.volontario-top img.foto{height:160px;max-height:160px}}
