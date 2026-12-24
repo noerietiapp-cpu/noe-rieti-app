@@ -19,6 +19,8 @@ let auth, db, fs, fbAuth;
 let utente = null;        // {uid,email}
 let profilo = null;       // {nome,ruolo,approvato}
 let sezione = 'panoramica';
+let feedbackMeseInviato = null; // null=da controllare, true/false
+let feedbackBloccante = false;
 const cache = new Map();  // sezione -> {quando, dati}
 const CACHE_MS = 30 * 60 * 1000;
 const SEZIONI_CACHE = new Set(['volontari','mezzi','gps','rubrica','documentazione']);
@@ -180,6 +182,8 @@ async function avvia() {
       return;
     }
     if (!profilo?.approvato) return mostraInAttesa();
+    await controllaFeedback();
+    if (feedbackBloccante) sezione = 'feedback';
     mostraApp();
   });
 }
@@ -312,6 +316,7 @@ function mostraApp() {
   vai(sezione);
 }
 function vai(nome) {
+  if (feedbackBloccante && nome !== 'feedback') nome = 'feedback';
   sezione = nome;
   document.querySelectorAll('[data-sezione]').forEach(b =>
     b.classList.toggle('attivo', b.dataset.sezione === nome ||
@@ -321,7 +326,7 @@ function vai(nome) {
   window.scrollTo(0, 0);
   const viste = { panoramica: vistaPanoramica, altro: vistaAltro, turni: vistaTurni,
     report: vistaReport, 'gestione-accessi': vistaGestioneAccessi, dati: vistaDati,
-    rubrica: vistaRubrica, documentazione: vistaDocumentazione, volontari: vistaVolontari };
+    rubrica: vistaRubrica, documentazione: vistaDocumentazione, volontari: vistaVolontari, feedback: vistaFeedback };
   (viste[nome] || (() => vistaGenerica(nome)))().catch(err => {
     c.innerHTML = `<div class="errore">Errore di caricamento: ${esc(err.message || err)}</div>`;
   });
@@ -354,6 +359,10 @@ async function vistaPanoramica() {
       <h2>NUCLEO OPERATIVO EMERGENZA RIETI</h2>
       <div>PROTEZIONE CIVILE — CODICE 210</div>
     </section>
+    ${(!feedbackMeseInviato && new Date().getDate() >= 15 && new Date().getDate() <= 20)
+      ? `<div class="carta"><strong>Feedback mensile da inviare entro il 20.</strong>
+         Dal 21 l'app resta bloccata finche' non lo compila.
+         <div class="azioni"><button class="btn" data-vai="feedback">Compila feedback</button></div></div>` : ''}
     <div class="accessi-rapidi">
       <button class="btn" data-vai="turni">Apri / chiudi servizio</button>
       <button class="btn pericolo" data-vai="rubrica">Rubrica Emergenza</button>
@@ -372,6 +381,52 @@ async function vistaPanoramica() {
     ${bacheca.slice(0, 3).map(a => `<div class="scheda"><h3>${esc(a.titolo)}</h3><p>${esc(a.testo)}</p>
       <p class="muted">${esc(a.autore || '')} · ${esc(a.dataPubblicazione || '')}</p></div>`).join('') || '<p class="muted">Nessun avviso.</p>'}`;
   document.querySelectorAll('[data-vai]').forEach(b => b.onclick = () => vai(b.dataset.vai));
+}
+
+// ---------- feedback mensile obbligatorio ----------
+async function vistaFeedback() {
+  if (feedbackMeseInviato === null) await controllaFeedback();
+  const periodo = periodoFeedback();
+  let elenco = '';
+  if (isCreatore()) {
+    const tutti = await leggiSezione('feedback', true);
+    elenco = '<h3>Feedback ricevuti</h3>' + (tutti.length ? tutti.map(r => `
+      <article class="scheda"><h3>${esc(r.periodo || '')} · voto ${esc(r.voto || '—')}</h3>
+      <p>${esc(r.cosaPiace || '')}</p><p class="muted">${esc(r.migliorie || '')}</p>
+      <p class="muted">${esc(r.autore || '')} · ${esc(r.dataInvio || '')}</p></article>`).join('')
+      : '<p class="muted">Nessun feedback.</p>');
+  }
+  $('#contenuto').innerHTML = `
+    <h2>Feedback mensile obbligatorio</h2>
+    ${feedbackBloccante ? `<div class="carta"><strong>Accesso bloccato:</strong>
+      manca il feedback di ${esc(periodo)}. Compili il modulo qui sotto per
+      sbloccare l'app. In emergenza operativa usi radio e telefono come sempre.</div>` : ''}
+    ${feedbackMeseInviato && !isCreatore()
+      ? `<div class="carta">Feedback di ${esc(periodo)} gia' inviato. Grazie.
+         Puo' aggiornarlo reinviando il modulo.</div>` : ''}
+    <form id="form-feedback" class="carta">
+      <label>Periodo <input name="periodo" value="${esc(periodo)}" readonly></label>
+      <label>Voto da 1 a 5 <input name="voto" type="number" min="1" max="5" step="1" required></label>
+      <label>Cosa piace <textarea name="cosaPiace" rows="3"></textarea></label>
+      <label>Migliorie proposte <textarea name="migliorie" rows="3"></textarea></label>
+      <p class="muted">Il feedback e' visibile solo al Responsabile App, non e' anonimo.</p>
+      <button class="btn" type="submit">Invia feedback</button>
+    </form>${elenco}`;
+  $('#form-feedback').onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type=submit]');
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = 'Invio in corso…';
+    const f = new FormData(e.target);
+    const dati = { periodo, voto: Number(f.get('voto')), cosaPiace: f.get('cosaPiace'),
+      migliorie: f.get('migliorie'), autore: profilo.nome, email: utente.email,
+      dataInvio: oggi(), eliminato: false,
+      aggiornatoIl: new Date().toISOString(), aggiornatoDa: profilo.nome };
+    if (DEMO) { avvisoDemo(); return; }
+    await fs.setDoc(fs.doc(db, 'feedback', idFeedbackMese()), dati, { merge: true });
+    feedbackMeseInviato = true; feedbackBloccante = false;
+    vai('panoramica');
+  };
 }
 
 // ---------- sezioni generiche ----------

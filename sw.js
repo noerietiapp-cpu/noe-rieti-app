@@ -1,6 +1,6 @@
 // Service worker minimale: cache della sola interfaccia (mai dati personali).
 // L'app funziona da link, senza installazione obbligatoria.
-const CACHE = 'noe-rieti-210-v7';
+const CACHE = 'noe-rieti-210-v8';
 const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/firebase-config.js',
   'manifest.webmanifest', 'assets/logo-noe.png', 'assets/logo-pc-lazio.png',
   'assets/logo-regione-lazio.png', 'assets/icon-192.png'];
