@@ -142,8 +142,10 @@ const DATI_DEMO = {
 
 // ---------- avvio ----------
 async function avvia() {
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations()
+      .then(rs => Promise.all(rs.map(r => r.unregister()))).catch(() => {});
+    if ('caches' in window) caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))).catch(() => {});
   }
   if (DEMO) {
     utente = { uid: 'demo', email: 'demo@demo.invalid' };
