@@ -600,7 +600,7 @@ async function vistaGenerica(nome) {
           <label>Gruppo sanguigno <input name="gruppoSanguigno" value="${esc(v.gruppoSanguigno || '')}"></label>
           <label>Foto <input type="file" name="foto" accept="image/*"></label>
           <label>Note <textarea name="note" rows="3">${esc(v.note || '')}</textarea></label>
-          <strong>Corsi / medaglie</strong>
+          <strong>Corsi</strong>
           ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
           <button class="btn" type="submit">Salva scheda</button>
         </form>`);
@@ -626,7 +626,7 @@ async function vistaGenerica(nome) {
       const modale = apriModale(`Corsi di ${v.nome}`, `
         <form id="form-corsi">
           ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
-          <button class="btn" type="submit">Salva medaglie</button>
+          <button class="btn" type="submit">Salva corsi</button>
         </form>`);
       modale.querySelector('form').onsubmit = async e => {
         e.preventDefault();
@@ -700,7 +700,7 @@ const CORSI = [
 ];
 function medaglieHtml(v) {
   const suoi = Array.isArray(v.corsi) ? v.corsi : [];
-  if (!suoi.length) return '<div class="medaglie-vuote">Nessuna medaglia</div>';
+  if (!suoi.length) return '<div class="medaglie-vuote">Nessun corso</div>';
   return `<div class="medaglie">${CORSI.filter(([nome]) => suoi.includes(nome))
     .map(([nome, icona]) => `<span class="medaglia" title="${esc(nome)}"><span class="medaglia-icona">${icona}</span><span>${esc(nome)}</span></span>`).join('')}</div>`;
 }
@@ -727,7 +727,7 @@ async function vistaVolontari() {
             <p class="muted">${esc(v.note || '')}</p>`
           : `<p class="muted">Contatti riservati ai responsabili.</p>`}
           ${isManager() ? `<div class="azioni"><button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button>
-            <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi / medaglie</button>
+            <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi</button>
             <button class="btn secondario piccolo" data-modifica-volontario="${v.id}">Modifica scheda</button></div>` : ''}
         </article>`;
       }).join('') || '<p class="muted">Nessun volontario.</p>';
@@ -751,7 +751,7 @@ async function vistaVolontari() {
           <label>Gruppo sanguigno <input name="gruppoSanguigno" value="${esc(v.gruppoSanguigno || '')}"></label>
           <label>Foto <input type="file" name="foto" accept="image/*"></label>
           <label>Note <textarea name="note" rows="3">${esc(v.note || '')}</textarea></label>
-          <strong>Corsi / medaglie</strong>
+          <strong>Corsi</strong>
           ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
           <button class="btn" type="submit">Salva scheda</button>
         </form>`);
@@ -777,7 +777,7 @@ async function vistaVolontari() {
       const modale = apriModale(`Corsi di ${v.nome}`, `
         <form id="form-corsi">
           ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
-          <button class="btn" type="submit">Salva medaglie</button>
+          <button class="btn" type="submit">Salva corsi</button>
         </form>`);
       modale.querySelector('form').onsubmit = async e => {
         e.preventDefault();
@@ -974,7 +974,7 @@ async function vistaDocumentazione() {
           <label>Gruppo sanguigno <input name="gruppoSanguigno" value="${esc(v.gruppoSanguigno || '')}"></label>
           <label>Foto <input type="file" name="foto" accept="image/*"></label>
           <label>Note <textarea name="note" rows="3">${esc(v.note || '')}</textarea></label>
-          <strong>Corsi / medaglie</strong>
+          <strong>Corsi</strong>
           ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
           <button class="btn" type="submit">Salva scheda</button>
         </form>`);
@@ -1000,7 +1000,7 @@ async function vistaDocumentazione() {
       const modale = apriModale(`Corsi di ${v.nome}`, `
         <form id="form-corsi">
           ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
-          <button class="btn" type="submit">Salva medaglie</button>
+          <button class="btn" type="submit">Salva corsi</button>
         </form>`);
       modale.querySelector('form').onsubmit = async e => {
         e.preventDefault();
