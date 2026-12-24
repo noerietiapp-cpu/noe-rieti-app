@@ -966,8 +966,12 @@ async function vistaReport() {
         <button class="btn" id="genera">Genera e salva report</button>
         <button class="btn secondario" id="carica">Carica report</button>
       </div></div>` : '<p class="muted">Generazione e caricamento riservati al Creatore App.</p>'}
-    <h3>Report archiviati (${report.length})</h3><div id="lista"></div>`;
-  $('#lista').innerHTML = report.length ? report.map(r => `
+    <h3>Report archiviati (${report.length})</h3>
+    <input class="ricerca" id="cerca-report" type="search" placeholder="Cerca report per mese, anno o titolo…">
+    <div id="lista"></div>`;
+  const disegnaReport = (filtro = '') => {
+  const visibili = report.filter(r => JSON.stringify([r.titolo, r.periodo, r.mese, r.anno, r.fileName]).toLowerCase().includes(filtro.toLowerCase()));
+  $('#lista').innerHTML = visibili.length ? visibili.map(r => `
     <article class="scheda"><h3>${esc(r.titolo || r.periodo)}</h3>
       <p class="muted">Periodo ${esc(r.periodo || '')} · ${esc(r.dataCaricamento || '')}</p>
       <div class="azioni">
@@ -997,6 +1001,9 @@ async function vistaReport() {
       await eliminaRecord('report', r.id); vai('report');
     }
   });
+  };
+  disegnaReport();
+  $('#cerca-report').oninput = e => disegnaReport(e.target.value);
   const genera = $('#genera');
   if (genera) genera.onclick = async () => {
     const periodo = `${$('#anno').value}-${$('#mese').value}`;
