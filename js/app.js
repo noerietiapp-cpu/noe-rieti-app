@@ -588,6 +588,22 @@ async function vistaGenerica(nome) {
       if (!confirm('Eliminare questo elemento? Andrà nel cestino e potrà essere ripristinato.')) return;
       await eliminaRecord(nome, b.dataset.elimina); vai(nome);
     });
+    document.querySelectorAll('[data-corsi]').forEach(b => b.onclick = () => {
+      const v = volontari.find(x => x.id === b.dataset.corsi);
+      const suoi = Array.isArray(v.corsi) ? v.corsi : [];
+      const modale = apriModale(`Corsi di ${v.nome}`, `
+        <form id="form-corsi">
+          ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
+          <button class="btn" type="submit">Salva medaglie</button>
+        </form>`);
+      modale.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
+        const { id, ...dati } = v;
+        await salvaRecord('volontari', { ...dati, corsi }, id);
+        modale.remove(); vai('volontari');
+      };
+    });
   };
   disegna('');
   $('#cerca').oninput = e => disegna(e.target.value);
@@ -645,6 +661,17 @@ function moduloGenerico(nome, cfg, record) {
 }
 
 // ---------- volontari ----------
+const CORSI = [
+  ['AIB', '🔥'], ['Radio', '📻'], ['Tensostrutture', '⛺'], ['Primo soccorso', '⛑️'],
+  ['Idrogeologico', '🌧️'], ['Neve e ghiaccio', '❄️'], ['Motosega', '🪚'],
+  ['Guida mezzi', '🚙'], ['Droni', '🛸'], ['Cucina', '🍲'], ['Segreteria', '🗂️'], ['Sicurezza', '🦺']
+];
+function medaglieHtml(v) {
+  const suoi = Array.isArray(v.corsi) ? v.corsi : [];
+  if (!suoi.length) return '<div class="medaglie-vuote">Nessuna medaglia</div>';
+  return `<div class="medaglie">${CORSI.filter(([nome]) => suoi.includes(nome))
+    .map(([nome, icona]) => `<span class="medaglia" title="${esc(nome)}"><span class="medaglia-icona">${icona}</span><span>${esc(nome)}</span></span>`).join('')}</div>`;
+}
 async function vistaVolontari() {
   const [volontari, storico] = await Promise.all([leggiSezione('volontari'), leggiSezione('storico')]);
   const ore = new Map(orePerVolontario(storico).map(v => [v.nome, v]));
@@ -657,14 +684,18 @@ async function vistaVolontari() {
         const o = ore.get(v.nome) || { servizi: 0, ore: 0 };
         const sensibili = isManager();
         return `<article class="scheda">
-          ${v.foto ? `<img class="foto" style="max-width:140px" src="${v.foto}" alt="Foto ${esc(v.nome)}">` : ''}
+          <div class="volontario-top">
+            ${v.foto ? `<img class="foto" style="max-width:140px" src="${v.foto}" alt="Foto ${esc(v.nome)}">` : '<div></div>'}
+            <div class="medaglie-box"><strong>Medaglie corsi</strong>${medaglieHtml(v)}</div>
+          </div>
           <h3>${esc(v.nome)} <span class="badge giallo">${esc(v.ruolo || '')}</span></h3>
           <p><strong>${o.servizi}</strong> servizi · <strong>${fmtOre(o.ore)}</strong> totali</p>
           ${sensibili ? `<p class="muted">${esc(v.telefono || '')} · ${esc(v.email || '')}<br>
             CF ${esc(v.codiceFiscale || '—')} · Gruppo sanguigno ${esc(v.gruppoSanguigno || '—')}</p>
             <p class="muted">${esc(v.note || '')}</p>`
           : `<p class="muted">Contatti riservati ai responsabili.</p>`}
-          ${isManager() ? `<div class="azioni"><button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button></div>` : ''}
+          ${isManager() ? `<div class="azioni"><button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button>
+            <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi / medaglie</button></div>` : ''}
         </article>`;
       }).join('') || '<p class="muted">Nessun volontario.</p>';
     document.querySelectorAll('[data-ruolo]').forEach(b => b.onclick = async () => {
@@ -674,6 +705,22 @@ async function vistaVolontari() {
         await salvaRecord('volontari', { ...v, ruolo: nuovo.toUpperCase() }, v.id);
         delete v.id; vai('volontari');
       }
+    });
+    document.querySelectorAll('[data-corsi]').forEach(b => b.onclick = () => {
+      const v = volontari.find(x => x.id === b.dataset.corsi);
+      const suoi = Array.isArray(v.corsi) ? v.corsi : [];
+      const modale = apriModale(`Corsi di ${v.nome}`, `
+        <form id="form-corsi">
+          ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
+          <button class="btn" type="submit">Salva medaglie</button>
+        </form>`);
+      modale.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
+        const { id, ...dati } = v;
+        await salvaRecord('volontari', { ...dati, corsi }, id);
+        modale.remove(); vai('volontari');
+      };
     });
   };
   disegna('');
@@ -849,6 +896,22 @@ async function vistaDocumentazione() {
       if (confirm('Eliminare il documento? Andrà nel cestino.')) {
         await eliminaRecord('documentazione', b.dataset.elimina); vai('documentazione');
       }
+    });
+    document.querySelectorAll('[data-corsi]').forEach(b => b.onclick = () => {
+      const v = volontari.find(x => x.id === b.dataset.corsi);
+      const suoi = Array.isArray(v.corsi) ? v.corsi : [];
+      const modale = apriModale(`Corsi di ${v.nome}`, `
+        <form id="form-corsi">
+          ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
+          <button class="btn" type="submit">Salva medaglie</button>
+        </form>`);
+      modale.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
+        const { id, ...dati } = v;
+        await salvaRecord('volontari', { ...dati, corsi }, id);
+        modale.remove(); vai('volontari');
+      };
     });
   };
   disegna('');

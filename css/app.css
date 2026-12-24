@@ -92,3 +92,13 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 
 .carta.compleanno{display:flex;align-items:center;gap:1rem;border-color:#facc15;background:#3d3208}
 .carta.compleanno .torta{font-size:2.2rem;line-height:1}
+
+.volontario-top{display:grid;grid-template-columns:140px 1fr;gap:1rem;align-items:start}
+.medaglie-box{min-height:140px}
+.medaglie{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}
+.medaglia{display:inline-flex;flex-direction:column;align-items:center;gap:.15rem;min-width:64px;padding:.45rem .35rem;border:1px solid #facc15;border-radius:.7rem;background:#3d3208;color:#fde68a;font-size:.72rem;text-align:center}
+.medaglia-icona{font-size:1.45rem;line-height:1}
+.medaglie-vuote{color:var(--muted);margin-top:.5rem;font-size:.85rem}
+.corso-check{display:flex;align-items:center;gap:.6rem;padding:.45rem 0}
+.corso-check input{width:auto;min-height:auto}
+@media(max-width:520px){.volontario-top{grid-template-columns:120px 1fr}.medaglia{min-width:56px}}
