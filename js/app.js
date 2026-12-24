@@ -342,6 +342,13 @@ function vistaAltro() {
 async function vistaPanoramica() {
   const [turni, storico, mezzi, bacheca] = await Promise.all(
     ['turni','storico','mezzi','bacheca'].map(s => leggiSezione(s)));
+  let registrazioniInAttesa = 0;
+  if (isCreatore() && !DEMO) {
+    try {
+      const snap = await fs.getDocs(fs.collection(db, 'registrazioniInAttesa'));
+      registrazioniInAttesa = snap.docs.filter(d => d.data().stato === 'in attesa').length;
+    } catch (e) { registrazioniInAttesa = 0; }
+  }
   const mese = oggi().slice(0, 7);
   const serviziMese = storico.filter(s => String(s.data).startsWith(mese));
   const oreMese = orePerVolontario(serviziMese).reduce((t, v) => t + v.ore, 0);
@@ -359,6 +366,9 @@ async function vistaPanoramica() {
       <h2>NUCLEO OPERATIVO EMERGENZA RIETI</h2>
       <div>PROTEZIONE CIVILE — CODICE 210</div>
     </section>
+    ${registrazioniInAttesa ? `<div class="carta"><strong>${registrazioniInAttesa} registrazione/i in attesa di approvazione.</strong>
+       Controlli foto e dati, scelga il ruolo e approvi o rifiuti.
+       <div class="azioni"><button class="btn" data-vai="gestione-accessi">Vai a Gestione accessi</button></div></div>` : ''}
     ${(!feedbackMeseInviato && new Date().getDate() >= 15 && new Date().getDate() <= 20)
       ? `<div class="carta"><strong>Feedback mensile da inviare entro il 20.</strong>
          Dal 21 l'app resta bloccata finche' non lo compila.
