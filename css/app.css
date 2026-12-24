@@ -117,3 +117,6 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 .medaglia{width:42px;min-width:42px;height:42px}
 .medaglia-icona{font-size:1rem}
 @media(max-width:520px){.volontario-top{height:160px}.medaglie-box{height:160px}.medaglie{max-height:118px}}
+
+.volontario-top{margin-bottom:.9rem}
+.volontario-top img.foto{height:100%}
