@@ -476,6 +476,14 @@ async function vistaFeedback() {
   };
 }
 
+function badgeStatoMezzo(stato) {
+  const cfg = {
+    'Operativo': ['operativo', 'M7 14c1.5 2 8.5 2 10 0'],
+    'In manutenzione': ['manutenzione', 'M7 15h10'],
+    'Fuori servizio': ['fuori-servizio', 'M7 16c1.5-2 8.5-2 10 0']
+  }[stato] || ['', 'M7 15h10'];
+  return `<span class="badge stato-mezzo ${cfg[0]}"><svg class="faccina" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="9.5" r="1.3" fill="currentColor"/><circle cx="15.5" cy="9.5" r="1.3" fill="currentColor"/><path d="${cfg[1]}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>${esc(stato || '')}</span>`;
+}
 // ---------- sezioni generiche ----------
 const CONFIG = {
   bacheca: { titolo:'Bacheca', crea:() => isManager(), elimina:() => isSuper(),
@@ -502,7 +510,7 @@ const CONFIG = {
       ['scadenzaAssicurazione','Scadenza assicurazione','date'],['scadenzaRevisione','Scadenza revisione','date'],
       ['scadenzaTagliando','Scadenza tagliando','date'],['scadenzaBollo','Scadenza bollo','date'],
       ['foto','Foto','foto'],['note','Note','textarea']],
-    scheda:r => `<h3>${esc(r.nome)} <span class="badge">${esc(r.stato||'')}</span></h3>
+    scheda:r => `<h3>${esc(r.nome)} ${badgeStatoMezzo(r.stato)}</h3>
       <p>${esc(r.targa||'')} · km ${esc(r.km??'—')} · ${esc(r.carburante||'')}</p>
       ${r.foto?`<img class="foto" src="${r.foto}" alt="Foto ${esc(r.nome)}">`:''}
       <p class="muted">${['Assicurazione','Revisione','Tagliando','Bollo'].map(t=>r['scadenza'+t]?`${t}: ${r['scadenza'+t]}`:'').filter(Boolean).join(' · ')}</p>` },

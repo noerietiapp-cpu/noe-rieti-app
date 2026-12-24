@@ -79,3 +79,9 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 .anteprima-report{background:#fff;color:#111;border-radius:.6rem;padding:1rem;white-space:pre-wrap;font-family:Georgia,serif;font-size:.92rem;max-height:50vh;overflow:auto}
 
 .attenzione{color:#F3560F}
+
+.badge.stato-mezzo{display:inline-flex;align-items:center;gap:.35rem;font-weight:700}
+.badge.stato-mezzo .faccina{width:1.15rem;height:1.15rem;flex:none}
+.badge.stato-mezzo.operativo{background:#14532d;border-color:#22c55e;color:#4ade80}
+.badge.stato-mezzo.manutenzione{background:#4a3a08;border-color:#eab308;color:#facc15}
+.badge.stato-mezzo.fuori-servizio{background:#4a1020;border-color:#ef4444;color:#f87171}
