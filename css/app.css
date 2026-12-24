@@ -105,3 +105,8 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 
 .volontario-top img.foto{width:100%;height:180px;object-fit:cover;border-radius:.8rem;display:block}
 @media(max-width:520px){.volontario-top img.foto{height:160px}}
+
+.medaglie{gap:.35rem}
+.medaglia{width:48px;min-width:48px;height:48px;border-radius:50%;padding:.2rem;justify-content:center;overflow:hidden}
+.medaglia-icona{font-size:1.15rem}
+.medaglia span:last-child{font-size:.48rem;line-height:1.05;max-width:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
