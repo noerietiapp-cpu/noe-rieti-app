@@ -88,7 +88,7 @@ th,td{border-bottom:1px solid var(--bordo);padding:.45rem;text-align:left;vertic
 
 .testata .marchio-utente{display:flex;flex-direction:column;align-items:center;gap:.25rem;flex:none}
 .testata .marchio-utente img.logo{height:34px;width:auto}
-.testata .foto-utente{width:38px;height:38px;border-radius:50%;object-fit:cover;border:2px solid var(--giallo)}
+.testata .foto-utente{width:38px;height:38px;border-radius:50%;object-fit:cover;border:none}
 
 .carta.compleanno{display:flex;align-items:center;gap:1rem;border-color:#facc15;background:#3d3208}
 .carta.compleanno .torta{font-size:2.2rem;line-height:1}
