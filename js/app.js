@@ -1,0 +1,1016 @@
+// N.O.E. Rieti 210 — app di produzione (GitHub Pages + Firebase gratuito)
+// Nessun polling periodico: i dati si leggono aprendo le sezioni,
+// con cache in memoria di 30 minuti per le sezioni stabili.
+import { firebaseConfig, configPronta } from './firebase-config.js';
+
+const $ = s => document.querySelector(s);
+const appEl = document.getElementById('app');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const oggi = () => new Date().toISOString().slice(0, 10);
+const DEMO = new URLSearchParams(location.search).has('demo');
+
+const RUOLI = ['PRESIDENTE','VICE PRESIDENTE','SEGRETERIA','TESORIERE','CONSIGLIERE','RESP. MEZZI','RESP. AIB','RESP. APP','VOLONTARIO'];
+const RUOLI_OPERATIVI = ['Caposquadra','Autista','Operatore','4° Uomo (Affiancamento)'];
+const TIPI_SERVIZIO = ['Turno in Caserma','Pattugliamento','Pattugliamento AIB','Assistenza alla Popolazione','Supporto alla Popolazione','Manutenzione Mezzi','Manutenzione Sede','Segreteria','Altro'];
+const LIMITE_PDF_BYTE = 650 * 1024;      // documento Firestore max 1 MiB, base64 +33%
+const LIMITE_FOTO_BYTE = 220 * 1024;     // dopo compressione
+
+let auth, db, fs, fbAuth;
+let utente = null;        // {uid,email}
+let profilo = null;       // {nome,ruolo,approvato}
+let sezione = 'panoramica';
+const cache = new Map();  // sezione -> {quando, dati}
+const CACHE_MS = 30 * 60 * 1000;
+const SEZIONI_CACHE = new Set(['volontari','mezzi','gps','rubrica','documentazione']);
+
+const ruolo = () => (profilo?.ruolo || 'VOLONTARIO').toUpperCase();
+const isManager = () => ruolo() !== 'VOLONTARIO';
+const isSuper = () => ['RESP. APP','RESP. AIB'].includes(ruolo());
+const isCreatore = () => ruolo() === 'RESP. APP';
+
+// ---------- utilità dati ----------
+function parseDettaglio(v) {
+  if (Array.isArray(v)) return v;
+  try { return JSON.parse(v || '[]'); } catch { return []; }
+}
+function durataOre(oraInizio, oraFine) {
+  const m = s => { const p = String(s || '').match(/^(\d{1,2}):(\d{2})/); return p ? (+p[1]) * 60 + (+p[2]) : null; };
+  let a = m(oraInizio), b = m(oraFine);
+  if (a === null || b === null) return null;
+  if (b < a) b += 24 * 60; // cavallo di mezzanotte
+  return (b - a) / 60;
+}
+function fmtOre(h) {
+  if (h === null || h === undefined) return '—';
+  const ore = Math.floor(h), min = Math.round((h - ore) * 60);
+  return min ? `${ore} h ${String(min).padStart(2,'0')} min` : `${ore} h`;
+}
+function orePerVolontario(servizi) {
+  const tot = new Map();
+  for (const s of servizi) {
+    const d = durataOre(s.oraInizio, s.oraFine);
+    if (d === null) continue;
+    for (const op of parseDettaglio(s.operatoriDettaglio)) {
+      const cur = tot.get(op.nome) || { nome: op.nome, servizi: 0, ore: 0 };
+      cur.servizi++; cur.ore += d; tot.set(op.nome, cur);
+    }
+  }
+  return [...tot.values()].sort((a, b) => b.ore - a.ore);
+}
+function mascheraEmail(e) {
+  const [a, b] = String(e || '').split('@');
+  return b ? `${(a || '').slice(0, 2)}•••@${b}` : '•••';
+}
+async function comprimiFoto(file, maxLarghezza) {
+  // 500px profilo / 800px altre, JPEG 0.7, con tetto di peso (secondo passaggio)
+  const bmp = await createImageBitmap(file);
+  let qualita = 0.7, larghezza = Math.min(bmp.width, maxLarghezza);
+  for (let tentativo = 0; tentativo < 4; tentativo++) {
+    const canvas = document.createElement('canvas');
+    canvas.width = larghezza;
+    canvas.height = Math.round(bmp.height * larghezza / bmp.width);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL('image/jpeg', qualita);
+    if (url.length * 0.75 <= LIMITE_FOTO_BYTE || tentativo === 3) return url;
+    qualita = Math.max(0.45, qualita - 0.12);
+    larghezza = Math.round(larghezza * 0.8);
+  }
+}
+function leggiFileBase64(file) {
+  return new Promise((ok, ko) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(file);
+  });
+}
+function scaricaBlob(blob, nome) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nome; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function scaricaBase64(dataUrl, nome) {
+  const [testa, corpo] = dataUrl.split(',');
+  const tipo = (testa.match(/:(.*?);/) || [])[1] || 'application/octet-stream';
+  const bin = atob(corpo), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  scaricaBlob(new Blob([arr], { type: tipo }), nome);
+}
+
+// ---------- livello dati ----------
+const COLLEZIONI = { bacheca:'bacheca', volontari:'volontari', turni:'turni',
+  disponibilita:'disponibilita', storico:'storico', mezzi:'mezzi',
+  rifornimenti:'rifornimenti', gps:'gps', rubrica:'rubrica',
+  documentazione:'documentazione', report:'archivio', feedback:'feedback' };
+
+async function leggiSezione(nome, forza = false) {
+  if (DEMO) return DATI_DEMO[nome] || [];
+  const c = cache.get(nome);
+  if (!forza && c && SEZIONI_CACHE.has(nome) && Date.now() - c.quando < CACHE_MS) return c.dati;
+  const q = fs.query(fs.collection(db, COLLEZIONI[nome]), fs.limit(400));
+  const snap = await fs.getDocs(q);
+  const dati = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => !r.eliminato);
+  cache.set(nome, { quando: Date.now(), dati });
+  return dati;
+}
+async function salvaRecord(nome, dati, id = null) {
+  if (DEMO) { avvisoDemo(); return; }
+  const payload = { ...dati, aggiornatoIl: new Date().toISOString(), aggiornatoDa: profilo?.nome || '' };
+  if (id) await fs.updateDoc(fs.doc(db, COLLEZIONI[nome], id), payload);
+  else await fs.addDoc(fs.collection(db, COLLEZIONI[nome]), { ...payload, creatoIl: payload.aggiornatoIl });
+  cache.delete(nome);
+}
+async function eliminaRecord(nome, id) {
+  if (DEMO) { avvisoDemo(); return; }
+  await fs.updateDoc(fs.doc(db, COLLEZIONI[nome], id),
+    { eliminato: true, eliminatoIl: new Date().toISOString(), eliminatoDa: profilo?.nome || '' });
+  cache.delete(nome);
+}
+function avvisoDemo() { alert('Anteprima dimostrativa: nessuna modifica viene salvata.'); }
+
+// Dati di esempio NON personali, solo per ?demo=1 (verifica locale senza backend)
+const DATI_DEMO = {
+  bacheca: [{ id:'d1', titolo:'Avviso di esempio', testo:'Testo dimostrativo.', autore:'Segreteria', dataPubblicazione:oggi(), categoria:'Generale' }],
+  volontari: [{ id:'d1', nome:'Volontario Esempio', ruolo:'VOLONTARIO', email:'esempio@demo.invalid', telefono:'', stato:'Attivo' }],
+  turni: [], disponibilita: [],
+  storico: [{ id:'d1', data:oggi(), oraInizio:'16:00', oraFine:'18:00', tipo:'Pattugliamento', mezzo:'Mezzo Esempio', kmIniziali:1000, kmFinali:1042, kmPercorsi:42, motivazione:'Pattugliamento dimostrativo', operatori:'Volontario Esempio (Operatore)', operatoriDettaglio:JSON.stringify([{nome:'Volontario Esempio',ruoloOperativo:'Operatore'}]) }],
+  mezzi: [{ id:'d1', nome:'Mezzo Esempio', targa:'XX000XX', km:1042, stato:'Operativo' }],
+  rifornimenti: [], gps: [{ id:'d1', nome:'Punto acqua esempio', tipologia:'Idrante', latitudine:42.4, longitudine:12.86 }],
+  rubrica: [{ id:'d1', nome:'Emergenza unica', telefono:'112', ordine:1 }],
+  documentazione: [], report: [], feedback: []
+};
+
+// ---------- avvio ----------
+async function avvia() {
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  if (DEMO) {
+    utente = { uid: 'demo', email: 'demo@demo.invalid' };
+    profilo = { nome: 'Creatore App (demo)', ruolo: 'RESP. APP', approvato: true };
+    return mostraApp();
+  }
+  if (!configPronta) return mostraConfigMancante();
+  const appMod = await import('https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js');
+  fbAuth = await import('https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js');
+  fs = await import('https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js');
+  const app = appMod.initializeApp(firebaseConfig);
+  auth = fbAuth.getAuth(app);
+  db = fs.getFirestore(app);
+  fbAuth.onAuthStateChanged(auth, async user => {
+    if (!user) { utente = null; profilo = null; return mostraLogin(); }
+    utente = { uid: user.uid, email: user.email };
+    const snap = await fs.getDoc(fs.doc(db, 'users', user.uid));
+    profilo = snap.exists() ? snap.data() : null;
+    if (!profilo?.approvato) return mostraInAttesa();
+    mostraApp();
+  });
+}
+function intestazioneLogin() {
+  return `<div class="login-wrap">
+    <img class="logo-grande" src="assets/logo-noe.png" alt="Logo N.O.E. Rieti">
+    <div class="loghi-istituzionali">
+      <img src="assets/logo-pc-lazio.png" alt="Protezione Civile Regione Lazio">
+      <img src="assets/logo-regione-lazio.png" alt="Regione Lazio">
+    </div>
+    <h1>N.O.E. RIETI 210</h1>
+    <p class="muted">Nucleo Operativo Emergenza — Protezione Civile</p>`;
+}
+function mostraConfigMancante() {
+  appEl.innerHTML = intestazioneLogin() + `
+    <div class="avviso"><strong>Configurazione da completare.</strong><br>
+    Inserisci la configurazione del nuovo progetto Firebase gratuito in
+    <code>js/firebase-config.js</code>, come spiegato nel README.</div>
+    <p><a href="?demo=1">Apri l'anteprima dimostrativa</a> (dati di esempio, nessuna modifica salvata)</p></div>`;
+}
+function mostraInAttesa() {
+  appEl.innerHTML = intestazioneLogin() + `
+    <div class="avviso">Registrazione ricevuta. L'accesso sarà attivo dopo
+    l'approvazione del Creatore App o di un responsabile.</div>
+    <p><button class="btn secondario" id="esci">Esci</button></p></div>`;
+  $('#esci').onclick = () => fbAuth.signOut(auth);
+}
+function mostraLogin(messaggio = '') {
+  appEl.innerHTML = intestazioneLogin() + `
+    ${messaggio ? `<div class="ok">${esc(messaggio)}</div>` : ''}
+    <form id="form-login">
+      <label>Email <input type="email" name="email" required autocomplete="username"></label>
+      <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+      <div class="errore" id="errore" hidden></div>
+      <button class="btn" type="submit">Entra</button>
+      <button class="btn secondario" type="button" id="vai-registrazione">Registrati</button>
+      <button class="btn secondario" type="button" id="password-dimenticata">Password dimenticata</button>
+    </form></div>`;
+  $('#form-login').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try { await fbAuth.signInWithEmailAndPassword(auth, f.get('email'), f.get('password')); }
+    catch { const el = $('#errore'); el.hidden = false; el.textContent = 'Email o password non corretti.'; }
+  };
+  $('#vai-registrazione').onclick = mostraRegistrazione;
+  $('#password-dimenticata').onclick = async () => {
+    const email = document.querySelector('[name=email]').value.trim();
+    if (!email) return alert('Scrivi prima la tua email.');
+    await fbAuth.sendPasswordResetEmail(auth, email);
+    alert('Se l\'email è registrata, riceverai il link per reimpostare la password.');
+  };
+}
+function mostraRegistrazione() {
+  appEl.innerHTML = intestazioneLogin() + `
+    <h2>Registrazione volontario</h2>
+    <form id="form-reg">
+      <label>Nome e cognome <input name="nome" required></label>
+      <label>Email <input type="email" name="email" required autocomplete="username"></label>
+      <label>Telefono <input name="telefono" inputmode="tel"></label>
+      <label>Codice fiscale <input name="codiceFiscale" maxlength="16" style="text-transform:uppercase"></label>
+      <label>Foto (obbligatoria) <input type="file" name="foto" accept="image/*" required></label>
+      <label>Password <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+      <div class="errore" id="errore" hidden></div>
+      <button class="btn" type="submit">Invia registrazione</button>
+      <button class="btn secondario" type="button" id="torna-login">Torna all'accesso</button>
+    </form>
+    <p class="muted">La registrazione resta in attesa di approvazione del Creatore App o di un responsabile.</p></div>`;
+  $('#torna-login').onclick = () => mostraLogin();
+  $('#form-reg').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const fotoFile = f.get('foto');
+    if (!fotoFile || !fotoFile.size) return alert('La foto è obbligatoria.');
+    try {
+      const foto = await comprimiFoto(fotoFile, 500);
+      const cred = await fbAuth.createUserWithEmailAndPassword(auth, f.get('email'), f.get('password'));
+      await fs.setDoc(fs.doc(db, 'registrazioniInAttesa', cred.user.uid), {
+        nome: f.get('nome'), email: f.get('email'), telefono: f.get('telefono'),
+        codiceFiscale: String(f.get('codiceFiscale') || '').toUpperCase(), foto,
+        stato: 'in attesa', creatoIl: new Date().toISOString()
+      });
+      await fbAuth.signOut(auth);
+      mostraLogin('Registrazione inviata: in attesa di approvazione.');
+    } catch (err) {
+      const el = $('#errore'); el.hidden = false;
+      el.textContent = 'Registrazione non riuscita: ' + (err.code === 'auth/email-already-in-use' ? 'email già registrata.' : 'controlla i dati e riprova.');
+    }
+  };
+}
+
+// ---------- guscio e navigazione ----------
+const VOCI = [
+  ['panoramica','Inizio','⌂'], ['turni','Turni','◷'], ['bacheca','Bacheca','▤'],
+  ['volontari','Volontari','⚑'], ['altro','Altro','☰']
+];
+const VOCI_ALTRO = [
+  ['storico','Storico servizi'], ['disponibilita','Disponibilità'], ['mezzi','Mezzi'],
+  ['rifornimenti','Rifornimenti'], ['gps','Punti GPS / acqua'], ['rubrica','Rubrica Emergenza'],
+  ['documentazione','Documentazione'], ['report','Report'], ['feedback','Feedback'],
+  ['gestione-accessi','Gestione accessi'], ['dati','Dati e backup']
+];
+function mostraApp() {
+  appEl.innerHTML = `
+  <header class="testata">
+    <img class="logo" src="assets/logo-noe.png" alt="Logo N.O.E. Rieti">
+    <div><h1>N.O.E. RIETI 210</h1><div class="sotto">Protezione Civile — Codice 210</div></div>
+    <div class="spazio"></div>
+    <div class="utente-chip">${esc(profilo?.nome || '')}<br><span class="muted">${esc(ruolo())}</span></div>
+    <button class="btn piccolo" id="esci">Esci</button>
+  </header>
+  <main class="contenitore">
+    <nav class="nav-laterale" id="nav-desktop"></nav>
+    <div id="contenuto"><p class="caricamento">Caricamento…</p></div>
+    <footer class="piede">
+      <img src="assets/logo-noe.png" alt="N.O.E. Rieti">
+      <img src="assets/logo-pc-lazio.png" alt="Protezione Civile Regione Lazio">
+      <img src="assets/logo-regione-lazio.png" alt="Regione Lazio">
+      <div>Nucleo Operativo Emergenza Rieti — Protezione Civile Regione Lazio</div>
+    </footer>
+  </main>
+  <nav class="nav-bassa" id="nav-mobile"></nav>`;
+  $('#esci').onclick = () => DEMO ? location.reload() : fbAuth.signOut(auth);
+  const vociDesktop = [...VOCI.slice(0, 4), ...VOCI_ALTRO];
+  $('#nav-desktop').innerHTML = vociDesktop.map(([id, nome]) =>
+    `<button data-sezione="${id}">${nome}</button>`).join('');
+  $('#nav-mobile').innerHTML = VOCI.map(([id, nome, icona]) =>
+    `<button data-sezione="${id}"><span class="icona">${icona}</span>${nome}</button>`).join('');
+  document.querySelectorAll('[data-sezione]').forEach(b =>
+    b.onclick = () => vai(b.dataset.sezione));
+  vai(sezione);
+}
+function vai(nome) {
+  sezione = nome;
+  document.querySelectorAll('[data-sezione]').forEach(b =>
+    b.classList.toggle('attivo', b.dataset.sezione === nome ||
+      (nome !== 'altro' && b.dataset.sezione === 'altro' && VOCI_ALTRO.some(v => v[0] === nome))));
+  const c = $('#contenuto');
+  c.innerHTML = '<p class="caricamento">Caricamento…</p>';
+  window.scrollTo(0, 0);
+  const viste = { panoramica: vistaPanoramica, altro: vistaAltro, turni: vistaTurni,
+    report: vistaReport, 'gestione-accessi': vistaGestioneAccessi, dati: vistaDati,
+    rubrica: vistaRubrica, documentazione: vistaDocumentazione, volontari: vistaVolontari };
+  (viste[nome] || (() => vistaGenerica(nome)))().catch(err => {
+    c.innerHTML = `<div class="errore">Errore di caricamento: ${esc(err.message || err)}</div>`;
+  });
+}
+function vistaAltro() {
+  $('#contenuto').innerHTML = `<h2>Altro</h2><div class="griglia due">` +
+    VOCI_ALTRO.filter(([id]) => (id !== 'gestione-accessi' || isCreatore()) && (id !== 'report' || isManager()))
+      .map(([id, nome]) => `<button class="btn secondario" data-vai="${id}" style="min-height:60px">${nome}</button>`).join('') +
+    `</div>`;
+  document.querySelectorAll('[data-vai]').forEach(b => b.onclick = () => vai(b.dataset.vai));
+  return Promise.resolve();
+}
+async function vistaPanoramica() {
+  const [turni, storico, mezzi, bacheca] = await Promise.all(
+    ['turni','storico','mezzi','bacheca'].map(s => leggiSezione(s)));
+  const mese = oggi().slice(0, 7);
+  const serviziMese = storico.filter(s => String(s.data).startsWith(mese));
+  const oreMese = orePerVolontario(serviziMese).reduce((t, v) => t + v.ore, 0);
+  const scadenze = mezzi.flatMap(m => ['scadenzaAssicurazione','scadenzaRevisione','scadenzaTagliando','scadenzaBollo']
+    .filter(k => m[k]).map(k => ({ mezzo: m.nome, tipo: k.replace('scadenza',''), data: m[k] })))
+    .filter(s => s.data <= new Date(Date.now() + 45 * 864e5).toISOString().slice(0,10))
+    .sort((a, b) => a.data.localeCompare(b.data));
+  $('#contenuto').innerHTML = `
+    <section class="carta hero">
+      <img class="logo-grande" src="assets/logo-noe.png" alt="Logo N.O.E. Rieti">
+      <div class="loghi-istituzionali">
+        <img src="assets/logo-pc-lazio.png" alt="Protezione Civile Regione Lazio">
+        <img src="assets/logo-regione-lazio.png" alt="Regione Lazio">
+      </div>
+      <h2>NUCLEO OPERATIVO EMERGENZA RIETI</h2>
+      <div>PROTEZIONE CIVILE — CODICE 210</div>
+    </section>
+    <div class="accessi-rapidi">
+      <button class="btn" data-vai="turni">Apri / chiudi servizio</button>
+      <button class="btn pericolo" data-vai="rubrica">Rubrica Emergenza</button>
+      <button class="btn secondario" data-vai="documentazione">Documentazione</button>
+      ${isCreatore() ? '<button class="btn secondario" data-vai="report">Report mensile</button>' : '<button class="btn secondario" data-vai="bacheca">Bacheca</button>'}
+    </div>
+    <div class="griglia tre">
+      <div class="carta"><div class="numero">${turni.length}</div>Servizi aperti</div>
+      <div class="carta"><div class="numero">${serviziMese.length}</div>Servizi questo mese</div>
+      <div class="carta"><div class="numero">${fmtOre(oreMese)}</div>Ore volontari questo mese</div>
+    </div>
+    ${turni.length ? `<h3>Servizi aperti</h3>` + turni.map(t => schedaTurno(t)).join('') : ''}
+    ${scadenze.length ? `<h3>Scadenze mezzi vicine</h3><div class="carta">` +
+      scadenze.map(s => `<p>⚠ <strong>${esc(s.mezzo)}</strong> — ${esc(s.tipo)}: ${esc(s.data)}</p>`).join('') + `</div>` : ''}
+    <h3>Ultimi avvisi</h3>
+    ${bacheca.slice(0, 3).map(a => `<div class="scheda"><h3>${esc(a.titolo)}</h3><p>${esc(a.testo)}</p>
+      <p class="muted">${esc(a.autore || '')} · ${esc(a.dataPubblicazione || '')}</p></div>`).join('') || '<p class="muted">Nessun avviso.</p>'}`;
+  document.querySelectorAll('[data-vai]').forEach(b => b.onclick = () => vai(b.dataset.vai));
+}
+
+// ---------- sezioni generiche ----------
+const CONFIG = {
+  bacheca: { titolo:'Bacheca', crea:() => isManager(), elimina:() => isSuper(),
+    campi:[['titolo','Titolo','text',1],['categoria','Categoria','text'],['testo','Testo','textarea',1],['scadenza','Scadenza','date']],
+    scheda:r => `<h3>${esc(r.titolo)}</h3><p>${esc(r.testo)}</p><p class="muted">${esc(r.autore||'')} · ${esc(r.dataPubblicazione||'')} ${r.categoria?'· '+esc(r.categoria):''}</p>`,
+    nuovi:() => ({ autore: profilo.nome, ruoloAutore: ruolo(), dataPubblicazione: oggi(), lettiDa: [] }) },
+  disponibilita: { titolo:'Disponibilità', crea:() => true, elimina:() => true,
+    campi:[['data','Data','date',1],['oraInizio','Dalle','time'],['oraFine','Alle','time'],['note','Note','textarea']],
+    scheda:r => `<h3>${esc(r.volontario||r.email||'')}</h3><p>${esc(r.data)} ${esc(r.oraInizio||'')}–${esc(r.oraFine||'')}</p><p class="muted">${esc(r.note||'')}</p>`,
+    nuovi:() => ({ volontario: profilo.nome, email: utente.email }) },
+  storico: { titolo:'Storico servizi', crea:() => isManager(), elimina:() => isManager(),
+    campi:[['data','Data','date',1],['oraInizio','Ora inizio','time'],['oraFine','Ora fine','time'],
+      ['tipo','Tipo','select',0,TIPI_SERVIZIO],['mezzo','Mezzo','text'],['kmIniziali','Km iniziali','number'],
+      ['kmFinali','Km finali','number'],['operatori','Operatori','textarea'],['motivazione','Motivazione','textarea'],['noteChiusura','Note fine servizio','textarea']],
+    scheda:r => `<h3>${esc(r.data)} · ${esc(r.tipo||'Servizio')}</h3>
+      <p>${esc(r.oraInizio||'')}–${esc(r.oraFine||'')} (${fmtOre(durataOre(r.oraInizio,r.oraFine))}) · ${esc(r.mezzo||'Senza mezzo')}
+      ${r.kmIniziali!==''&&r.kmIniziali!=null?`· km ${esc(r.kmIniziali)} → ${esc(r.kmFinali)}`:''}</p>
+      <p>${esc(r.operatori||'')}</p><p class="muted">${esc(r.motivazione||'')}</p>
+      ${r.noteChiusura?`<p class="muted">${esc(r.noteChiusura)}</p>`:''}`,
+    ordina:(a,b) => String(b.data).localeCompare(String(a.data)) },
+  mezzi: { titolo:'Mezzi', crea:() => isManager(), elimina:() => isSuper(), modifica:() => isSuper(),
+    campi:[['nome','Nome','text',1],['targa','Targa','text'],['km','Km attuali','number'],['carburante','Carburante','text'],
+      ['stato','Stato','select',0,['Operativo','In manutenzione','Fuori servizio']],
+      ['scadenzaAssicurazione','Scadenza assicurazione','date'],['scadenzaRevisione','Scadenza revisione','date'],
+      ['scadenzaTagliando','Scadenza tagliando','date'],['scadenzaBollo','Scadenza bollo','date'],
+      ['foto','Foto','foto'],['note','Note','textarea']],
+    scheda:r => `<h3>${esc(r.nome)} <span class="badge">${esc(r.stato||'')}</span></h3>
+      <p>${esc(r.targa||'')} · km ${esc(r.km??'—')} · ${esc(r.carburante||'')}</p>
+      ${r.foto?`<img class="foto" src="${r.foto}" alt="Foto ${esc(r.nome)}">`:''}
+      <p class="muted">${['Assicurazione','Revisione','Tagliando','Bollo'].map(t=>r['scadenza'+t]?`${t}: ${r['scadenza'+t]}`:'').filter(Boolean).join(' · ')}</p>` },
+  rifornimenti: { titolo:'Rifornimenti', crea:() => true, elimina:() => isSuper(),
+    campi:[['data','Data','date',1],['ora','Ora','time'],['mezzo','Mezzo','text',1],['litri','Litri','number'],
+      ['importo','Importo €','number'],['kmMezzo','Km mezzo','number'],['carburante','Carburante','text'],
+      ['fotoScontrino','Foto scontrino','foto'],['note','Note','textarea']],
+    scheda:r => `<h3>${esc(r.data)} ${esc(r.ora||'')} · ${esc(r.mezzo)}</h3>
+      <p>${esc(r.litri||'—')} litri · € ${esc(r.importo||'—')}${r.litri&&r.importo?` · € ${(r.importo/r.litri).toFixed(3)}/litro`:''} · km ${esc(r.kmMezzo||'non registrato')}</p>
+      <p class="muted">${esc(r.operatore||'')}</p>
+      ${r.fotoScontrino?`<img class="foto" src="${r.fotoScontrino}" alt="Scontrino">`:''}`,
+    nuovi:() => ({ operatore: profilo.nome }),
+    ordina:(a,b) => String(b.data).localeCompare(String(a.data)) },
+  gps: { titolo:'Punti GPS / acqua', crea:() => isManager(), elimina:() => isManager(),
+    campi:[['nome','Nome','text',1],['tipologia','Tipologia','select',0,['Idrante','Punto acqua','Sede','Altro']],
+      ['latitudine','Latitudine','number'],['longitudine','Longitudine','number'],['foto','Foto','foto'],['note','Note','textarea']],
+    scheda:r => `<h3>${esc(r.nome)} <span class="badge">${esc(r.tipologia||'')}</span></h3>
+      <p class="muted">${esc(r.latitudine)}, ${esc(r.longitudine)}${r.latitudineOriginale?` (valore originale: ${esc(r.latitudineOriginale)})`:''}</p>
+      ${r.foto?`<img class="foto" src="${r.foto}" alt="Foto punto">`:''}
+      <p>${esc(r.note||'')}</p>
+      <div class="azioni"><a class="btn piccolo" target="_blank" rel="noopener"
+        href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(r.latitudine+','+r.longitudine)}">Naviga</a></div>` },
+  feedback: { titolo:'Feedback', crea:() => true, elimina:() => isCreatore(),
+    campi:[['periodo','Periodo MM/AAAA','text',1],['voto','Voto 1–5','number'],['cosaPiace','Cosa piace','textarea'],['migliorie','Migliorie','textarea']],
+    scheda:r => isCreatore()
+      ? `<h3>${esc(r.periodo)} · voto ${esc(r.voto||'—')}</h3><p>${esc(r.cosaPiace||'')}</p><p class="muted">${esc(r.migliorie||'')}</p><p class="muted">${esc(r.autore||'')}</p>`
+      : `<h3>${esc(r.periodo)}</h3><p class="muted">Feedback inviato. La lettura è riservata al Creatore App.</p>`,
+    nuovi:() => ({ autore: profilo.nome, email: utente.email, dataInvio: oggi() }) }
+};
+async function vistaGenerica(nome) {
+  const cfg = CONFIG[nome];
+  if (!cfg) { $('#contenuto').innerHTML = '<p>Sezione non trovata.</p>'; return; }
+  let dati = (nome === 'feedback' && !isCreatore()) ? [] : await leggiSezione(nome);
+  if (cfg.ordina) dati = [...dati].sort(cfg.ordina);
+  $('#contenuto').innerHTML = `
+    <div class="riga"><h2>${cfg.titolo}</h2><div class="spazio"></div>
+    ${cfg.crea() ? `<button class="btn" id="nuovo">+ Nuovo</button>` : ''}</div>
+    <input class="ricerca" id="cerca" type="search" placeholder="Cerca…">
+    <div id="lista"></div>`;
+  const disegna = filtro => {
+    const visibili = dati.filter(r => JSON.stringify(r).toLowerCase().includes(filtro.toLowerCase()));
+    $('#lista').innerHTML = visibili.length ? visibili.map(r => `
+      <article class="scheda">${cfg.scheda(r)}
+        <div class="azioni">
+          ${(cfg.modifica ? cfg.modifica() : cfg.crea()) ? `<button class="btn secondario piccolo" data-modifica="${r.id}">Modifica</button>` : ''}
+          ${cfg.elimina() ? `<button class="btn pericolo piccolo" data-elimina="${r.id}">Elimina</button>` : ''}
+        </div></article>`).join('')
+      : '<p class="muted">Nessun elemento.</p>';
+    document.querySelectorAll('[data-modifica]').forEach(b => b.onclick = () =>
+      moduloGenerico(nome, cfg, dati.find(r => r.id === b.dataset.modifica)));
+    document.querySelectorAll('[data-elimina]').forEach(b => b.onclick = async () => {
+      if (!confirm('Eliminare questo elemento? Andrà nel cestino e potrà essere ripristinato.')) return;
+      await eliminaRecord(nome, b.dataset.elimina); vai(nome);
+    });
+  };
+  disegna('');
+  $('#cerca').oninput = e => disegna(e.target.value);
+  const nuovo = $('#nuovo');
+  if (nuovo) nuovo.onclick = () => moduloGenerico(nome, cfg, null);
+}
+function apriModale(titolo, corpoHtml) {
+  const sfondo = document.createElement('div');
+  sfondo.className = 'modale-sfondo';
+  sfondo.innerHTML = `<div class="modale" role="dialog" aria-label="${esc(titolo)}">
+    <div class="riga"><h2>${esc(titolo)}</h2><div class="spazio"></div>
+    <button class="btn secondario piccolo" data-chiudi>Chiudi</button></div>${corpoHtml}</div>`;
+  document.body.appendChild(sfondo);
+  sfondo.querySelector('[data-chiudi]').onclick = () => sfondo.remove();
+  sfondo.addEventListener('click', e => { if (e.target === sfondo) sfondo.remove(); });
+  return sfondo;
+}
+function campoHtml([nome, etichetta, tipo, obbligatorio, opzioni], valore = '') {
+  if (tipo === 'textarea') return `<label>${etichetta}<textarea name="${nome}" ${obbligatorio?'required':''}>${esc(valore)}</textarea></label>`;
+  if (tipo === 'select') return `<label>${etichetta}<select name="${nome}">${(opzioni||[]).map(o =>
+    `<option ${o===valore?'selected':''}>${esc(o)}</option>`).join('')}</select></label>`;
+  if (tipo === 'foto') return `<label>${etichetta}<input type="file" name="${nome}" accept="image/*"></label>`;
+  return `<label>${etichetta}<input type="${tipo}" name="${nome}" value="${esc(valore)}"
+    ${tipo==='number'?'step="any" inputmode="decimal"':''} ${obbligatorio?'required':''}></label>`;
+}
+function moduloGenerico(nome, cfg, record) {
+  const modale = apriModale((record ? 'Modifica ' : 'Nuovo ') + cfg.titolo, `
+    <form id="form-generico">
+      ${cfg.campi.map(c => campoHtml(c, record?.[c[0]] ?? (c[2]==='date' ? oggi() : ''))).join('')}
+      <button class="btn" type="submit">Salva</button>
+    </form>`);
+  modale.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const dati = { ...(record || {}), ...(cfg.nuovi ? cfg.nuovi() : {}) };
+    delete dati.id;
+    for (const [campo, , tipo] of cfg.campi) {
+      if (tipo === 'foto') {
+        const file = f.get(campo);
+        if (file && file.size) dati[campo] = await comprimiFoto(file, 800);
+      } else {
+        const v = f.get(campo);
+        dati[campo] = tipo === 'number' && v !== '' ? Number(v) : v;
+      }
+    }
+    if (nome === 'storico') {
+      dati.kmPercorsi = (dati.kmFinali !== '' && dati.kmIniziali !== '') ? dati.kmFinali - dati.kmIniziali : '';
+      if (dati.kmPercorsi !== '' && dati.kmPercorsi < 0) return alert('Km finali minori dei km iniziali: controlla i valori.');
+    }
+    if (nome === 'rifornimenti' && dati.litri <= 0 && dati.importo > 0)
+      if (!confirm('Litri a zero con importo presente: salvare comunque?')) return;
+    await salvaRecord(nome, dati, record?.id || null);
+    modale.remove(); vai(nome);
+  };
+}
+
+// ---------- volontari ----------
+async function vistaVolontari() {
+  const [volontari, storico] = await Promise.all([leggiSezione('volontari'), leggiSezione('storico')]);
+  const ore = new Map(orePerVolontario(storico).map(v => [v.nome, v]));
+  $('#contenuto').innerHTML = `<h2>Volontari</h2>
+    <input class="ricerca" id="cerca" type="search" placeholder="Cerca volontario…"><div id="lista"></div>`;
+  const disegna = filtro => {
+    $('#lista').innerHTML = volontari
+      .filter(v => v.nome.toLowerCase().includes(filtro.toLowerCase()))
+      .map(v => {
+        const o = ore.get(v.nome) || { servizi: 0, ore: 0 };
+        const sensibili = isManager();
+        return `<article class="scheda">
+          ${v.foto ? `<img class="foto" style="max-width:140px" src="${v.foto}" alt="Foto ${esc(v.nome)}">` : ''}
+          <h3>${esc(v.nome)} <span class="badge giallo">${esc(v.ruolo || '')}</span></h3>
+          <p><strong>${o.servizi}</strong> servizi · <strong>${fmtOre(o.ore)}</strong> totali</p>
+          ${sensibili ? `<p class="muted">${esc(v.telefono || '')} · ${esc(v.email || '')}<br>
+            CF ${esc(v.codiceFiscale || '—')} · Gruppo sanguigno ${esc(v.gruppoSanguigno || '—')}</p>
+            <p class="muted">${esc(v.note || '')}</p>`
+          : `<p class="muted">Contatti riservati ai responsabili.</p>`}
+          ${isManager() ? `<div class="azioni"><button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button></div>` : ''}
+        </article>`;
+      }).join('') || '<p class="muted">Nessun volontario.</p>';
+    document.querySelectorAll('[data-ruolo]').forEach(b => b.onclick = async () => {
+      const v = volontari.find(x => x.id === b.dataset.ruolo);
+      const nuovo = prompt(`Ruolo per ${v.nome}:\n` + RUOLI.join('\n'), v.ruolo);
+      if (nuovo && RUOLI.includes(nuovo.toUpperCase())) {
+        await salvaRecord('volontari', { ...v, ruolo: nuovo.toUpperCase() }, v.id);
+        delete v.id; vai('volontari');
+      }
+    });
+  };
+  disegna('');
+  $('#cerca').oninput = e => disegna(e.target.value);
+}
+// ---------- turni / servizi ----------
+function schedaTurno(t) {
+  return `<article class="scheda"><h3>${esc(t.data)} ${esc(t.oraInizio || '')} · ${esc(t.tipo || 'Servizio')}</h3>
+    <p>${esc(t.mezzo || 'Senza mezzo')} · km iniziali ${esc(t.kmIniziali ?? '—')}</p>
+    <p>${esc(t.operatori || '')}</p><p class="muted">${esc(t.motivazione || '')}</p></article>`;
+}
+async function vistaTurni() {
+  const turni = await leggiSezione('turni', true);
+  $('#contenuto').innerHTML = `
+    <div class="riga"><h2>Turni / servizi</h2><div class="spazio"></div>
+    <button class="btn" id="apri">+ Apri servizio</button></div>
+    ${turni.length ? turni.map(t => schedaTurno(t) + `
+      <div class="azioni" style="margin:-.4rem 0 1rem">
+        <button class="btn piccolo" data-chiudi="${t.id}">Chiudi servizio</button>
+        ${isSuper() ? `<button class="btn pericolo piccolo" data-elimina="${t.id}">Elimina turno</button>` : ''}
+      </div>`).join('') : '<p class="muted">Nessun servizio aperto.</p>'}`;
+  $('#apri').onclick = moduloApriServizio;
+  document.querySelectorAll('[data-chiudi]').forEach(b => b.onclick = () =>
+    moduloChiudiServizio(turni.find(t => t.id === b.dataset.chiudi)));
+  document.querySelectorAll('[data-elimina]').forEach(b => b.onclick = async () => {
+    if (confirm('Eliminare il turno attivo?')) { await eliminaRecord('turni', b.dataset.elimina); vai('turni'); }
+  });
+}
+async function moduloApriServizio() {
+  const [volontari, mezzi] = await Promise.all([leggiSezione('volontari'), leggiSezione('mezzi')]);
+  const selezionabili = volontari.filter(v => !/H24/i.test(v.nome));
+  const modale = apriModale('Apri servizio', `
+  <form id="form-apri">
+    <label>Data <input type="date" name="data" value="${oggi()}" required></label>
+    <label>Ora inizio <input type="time" name="oraInizio" value="${new Date().toTimeString().slice(0,5)}" required></label>
+    <label>Tipo <select name="tipo">${TIPI_SERVIZIO.map(t => `<option>${t}</option>`).join('')}</select></label>
+    <label>Mezzo <select name="mezzo" id="mezzo"><option value="">Nessun mezzo</option>
+      ${mezzi.map(m => `<option value="${esc(m.nome)}" data-km="${esc(m.km ?? '')}">${esc(m.nome)}</option>`).join('')}</select></label>
+    <label>Km iniziali <input type="number" name="kmIniziali" id="kmIniziali" step="1"></label>
+    <label>Motivazione <textarea name="motivazione"></textarea></label>
+    <h3>Operatori e ruoli nel servizio</h3>
+    ${selezionabili.map((v, i) => `
+      <div class="volontario-ruoli">
+        <label style="display:flex;gap:.6rem;align-items:center">
+          <input type="checkbox" name="presente" value="${i}" style="width:24px;height:24px;min-height:24px;accent-color:var(--giallo)">
+          ${esc(v.nome)}</label>
+        <div class="caselle-ruolo">
+          ${RUOLI_OPERATIVI.map(r => `<label class="casella-ruolo">
+            <input type="checkbox" name="ruolo-${i}" value="${esc(r)}">
+            ${r === 'Caposquadra' ? 'Caposquadra (responsabile servizio)' : esc(r)}</label>`).join('')}
+        </div>
+      </div>`).join('')}
+    <button class="btn" type="submit">Apri servizio</button>
+  </form>`);
+  const mezzoSel = modale.querySelector('#mezzo');
+  mezzoSel.onchange = () => {
+    const km = mezzoSel.selectedOptions[0]?.dataset.km;
+    if (km) modale.querySelector('#kmIniziali').value = km;
+  };
+  modale.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const presenti = f.getAll('presente').map(Number);
+    if (!presenti.length) return alert('Seleziona almeno un operatore.');
+    const dettaglio = [];
+    for (const i of presenti) {
+      const ruoli = f.getAll(`ruolo-${i}`);
+      if (!ruoli.length) return alert(`Assegna almeno un ruolo a ${selezionabili[i].nome}.`);
+      dettaglio.push({ nome: selezionabili[i].nome, ruoloOperativo: ruoli.join(' + '), mansioniSpuntate: true });
+    }
+    const mancaCapo = !dettaglio.some(d => d.ruoloOperativo.includes('Caposquadra'));
+    const mancaAutista = f.get('mezzo') && !dettaglio.some(d => d.ruoloOperativo.includes('Autista'));
+    if ((mancaCapo || mancaAutista) &&
+        !confirm(`Attenzione: ${mancaCapo ? 'manca il Caposquadra' : ''}${mancaCapo && mancaAutista ? ' e ' : ''}${mancaAutista ? 'manca l\'Autista' : ''}. Aprire comunque?`)) return;
+    await salvaRecord('turni', {
+      data: f.get('data'), oraInizio: f.get('oraInizio'), tipo: f.get('tipo'),
+      mezzo: f.get('mezzo'), kmIniziali: f.get('kmIniziali') === '' ? '' : Number(f.get('kmIniziali')),
+      motivazione: f.get('motivazione'), stato: 'Aperto',
+      operatori: dettaglio.map(d => `${d.nome} (${d.ruoloOperativo})`).join(', '),
+      operatoriDettaglio: JSON.stringify(dettaglio)
+    });
+    modale.remove(); vai('turni');
+  };
+}
+function moduloChiudiServizio(t) {
+  const modale = apriModale('Chiudi servizio', `
+  <form id="form-chiudi">
+    <p>${esc(t.data)} ${esc(t.oraInizio)} · ${esc(t.tipo)} · ${esc(t.mezzo || 'Senza mezzo')}</p>
+    <p>${esc(t.operatori || '')}</p>
+    <label>Ora fine <input type="time" name="oraFine" value="${new Date().toTimeString().slice(0,5)}" required></label>
+    <label>Km finali <input type="number" name="kmFinali" step="1" value="${esc(t.kmIniziali ?? '')}"></label>
+    <label>Note fine servizio <textarea name="noteChiusura"></textarea></label>
+    <button class="btn" type="submit">Chiudi e salva nello storico</button>
+  </form>`);
+  modale.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const kmFinali = f.get('kmFinali') === '' ? '' : Number(f.get('kmFinali'));
+    if (kmFinali !== '' && t.kmIniziali !== '' && kmFinali < t.kmIniziali)
+      return alert('Km finali minori dei km iniziali: controlla i valori.');
+    const kmPercorsi = (kmFinali !== '' && t.kmIniziali !== '') ? kmFinali - t.kmIniziali : '';
+    if (kmPercorsi > 600 && !confirm(`Percorrenza di ${kmPercorsi} km: sembra molto alta. Confermi?`)) return;
+    const { id, ...dati } = t;
+    await salvaRecord('storico', { ...dati, oraFine: f.get('oraFine'), dataFine: oggi(),
+      kmFinali, kmPercorsi, noteChiusura: f.get('noteChiusura'), stato: 'Chiuso' });
+    await eliminaRecord('turni', id);
+    modale.remove(); vai('storico');
+  };
+}
+// ---------- rubrica e documentazione ----------
+async function vistaRubrica() {
+  const voci = [...await leggiSezione('rubrica')].sort((a, b) => (a.ordine || 0) - (b.ordine || 0));
+  $('#contenuto').innerHTML = `<h2>Rubrica Emergenza</h2>
+    <input class="ricerca" id="cerca" type="search" placeholder="Cerca ente…"><div id="lista"></div>`;
+  const disegna = filtro => {
+    $('#lista').innerHTML = voci.filter(v => v.nome.toLowerCase().includes(filtro.toLowerCase()))
+      .map(v => `<article class="scheda"><div class="riga"><div>
+        <h3>${esc(v.nome)}</h3><p class="muted">${esc(v.telefono)}</p></div>
+        <div class="spazio"></div>
+        <a class="btn" href="tel:${esc(String(v.telefono).replace(/[^+\d]/g,''))}">Chiama</a></div></article>`).join('')
+      || '<p class="muted">Nessuna voce.</p>';
+  };
+  disegna('');
+  $('#cerca').oninput = e => disegna(e.target.value);
+}
+const DOCUMENTI_STATICI = [
+  { titolo: 'Modulo 1 — Dimissioni Socio Volontario', file: 'documenti/Modulo_1_Dimissioni_Socio_Volontario_NOE_Rieti.pdf' },
+  { titolo: 'Modulo 2 — Dimissioni Carica Consiglio Direttivo', file: 'documenti/Modulo_2_Dimissioni_Carica_Consiglio_Direttivo_NOE_Rieti.pdf' }
+];
+async function vistaDocumentazione() {
+  const documenti = await leggiSezione('documentazione');
+  $('#contenuto').innerHTML = `
+    <div class="riga"><h2>Documentazione</h2><div class="spazio"></div>
+    ${isManager() ? '<button class="btn" id="carica-doc">+ Carica documento</button>' : ''}</div>
+    <input class="ricerca" id="cerca" type="search" placeholder="Cerca documento…"><div id="lista"></div>`;
+  const disegna = filtro => {
+    const statici = DOCUMENTI_STATICI.filter(d => d.titolo.toLowerCase().includes(filtro.toLowerCase()))
+      .map(d => `<article class="scheda"><h3>${esc(d.titolo)}</h3>
+        <div class="azioni"><a class="btn piccolo" href="${d.file}" target="_blank" rel="noopener">Apri</a>
+        <a class="btn secondario piccolo" href="${d.file}" download>Scarica</a></div></article>`);
+    const caricati = documenti.filter(d => (d.titolo || '').toLowerCase().includes(filtro.toLowerCase()))
+      .map(d => `<article class="scheda"><h3>${esc(d.titolo)}</h3>
+        <p class="muted">${esc(d.dataCaricamento || '')} · ${esc(d.fileName || '')}</p>
+        <div class="azioni">
+          <button class="btn piccolo" data-apri="${d.id}">Apri</button>
+          <button class="btn secondario piccolo" data-scarica="${d.id}">Scarica</button>
+          ${isManager() ? `<button class="btn pericolo piccolo" data-elimina="${d.id}">Elimina</button>` : ''}
+        </div></article>`);
+    $('#lista').innerHTML = [...statici, ...caricati].join('') || '<p class="muted">Nessun documento.</p>';
+    document.querySelectorAll('[data-scarica]').forEach(b => b.onclick = () => {
+      const d = documenti.find(x => x.id === b.dataset.scarica);
+      scaricaBase64(d.fileUrl, d.fileName || 'documento.pdf');
+    });
+    document.querySelectorAll('[data-apri]').forEach(b => b.onclick = () => {
+      const d = documenti.find(x => x.id === b.dataset.apri);
+      const w = window.open(); w.document.write(`<iframe src="${d.fileUrl}" style="border:0;width:100%;height:100vh"></iframe>`);
+    });
+    document.querySelectorAll('[data-elimina]').forEach(b => b.onclick = async () => {
+      if (confirm('Eliminare il documento? Andrà nel cestino.')) {
+        await eliminaRecord('documentazione', b.dataset.elimina); vai('documentazione');
+      }
+    });
+  };
+  disegna('');
+  $('#cerca').oninput = e => disegna(e.target.value);
+  const carica = $('#carica-doc');
+  if (carica) carica.onclick = () => {
+    const modale = apriModale('Carica documento', `
+      <form id="form-doc">
+        <label>Titolo <input name="titolo" required></label>
+        <label>File PDF o immagine (max ${Math.round(LIMITE_PDF_BYTE/1024)} KB)
+          <input type="file" name="file" accept="application/pdf,image/*" required></label>
+        <button class="btn" type="submit">Carica</button>
+      </form>`);
+    modale.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      const f = new FormData(e.target), file = f.get('file');
+      if (file.size > LIMITE_PDF_BYTE)
+        return alert(`File troppo pesante (${Math.round(file.size/1024)} KB). Limite ${Math.round(LIMITE_PDF_BYTE/1024)} KB per restare nel piano gratuito: comprimi il PDF e riprova.`);
+      await salvaRecord('documentazione', { titolo: f.get('titolo'), fileName: file.name,
+        fileUrl: await leggiFileBase64(file), dataCaricamento: oggi(), caricatoDa: profilo.nome });
+      modale.remove(); vai('documentazione');
+    };
+  };
+}
+
+// ---------- report mensile ----------
+function formalizzaMotivazione(tipo, motivazione, note) {
+  const base = String(note || motivazione || '').trim();
+  const modelli = {
+    'Pattugliamento': 'Servizio di pattugliamento del territorio di competenza, finalizzato alla vigilanza e alla prevenzione.',
+    'Pattugliamento AIB': 'Servizio di pattugliamento antincendio boschivo sul territorio di competenza, con vigilanza dei punti sensibili.',
+    'Turno in Caserma': 'Turno di presidio presso la sede operativa, con verifica di mezzi, attrezzature e prontezza operativa.',
+    'Manutenzione Mezzi': 'Attività di manutenzione e verifica dell\'efficienza dei mezzi in dotazione al Nucleo.',
+    'Manutenzione Sede': 'Attività di manutenzione e riordino della sede operativa.',
+    'Assistenza alla Popolazione': 'Attività di assistenza e supporto alla popolazione sul territorio.',
+    'Supporto alla Popolazione': 'Attività di assistenza e supporto alla popolazione sul territorio.',
+    'Segreteria': 'Attività amministrativa e di segreteria a supporto del Nucleo.'
+  };
+  const apertura = modelli[tipo] || `Servizio operativo di ${String(tipo || 'attività').toLowerCase()} svolto dal personale del Nucleo.`;
+  if (!base) return apertura;
+  const dettaglio = base.charAt(0).toUpperCase() + base.slice(1);
+  return `${apertura} Nel corso del servizio: ${dettaglio}${/[.!]$/.test(dettaglio) ? '' : '.'}`;
+}
+async function immagineDataUrl(percorso) {
+  const res = await fetch(percorso);
+  const blob = await res.blob();
+  return leggiFileBase64(blob);
+}
+async function generaPdfReport(periodo, servizi, rifornimenti) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  const filigrana = await immagineDataUrl('assets/logo-noe-grigio.png');
+  const logo = await immagineDataUrl('assets/logo-noe.png');
+  const [anno, mese] = periodo.split('-');
+  const nomeMese = new Date(+anno, +mese - 1, 1).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+  let y = 0, pagina = 0;
+  const nuovaPagina = () => {
+    if (pagina > 0) doc.addPage();
+    pagina++;
+    // Filigrana: logo B/N centrato, 20% opacità, dietro al testo
+    doc.saveGraphicsState();
+    doc.setGState(new doc.GState({ opacity: 0.20 }));
+    const lw = 470, lh = lw * 592 / 683;
+    doc.addImage(filigrana, 'PNG', (W - lw) / 2, (H - lh) / 2, lw, lh);
+    doc.restoreGraphicsState();
+    doc.setTextColor(17, 17, 17);
+    y = 56;
+  };
+  const centro = (testo, dimensione, grassetto = false) => {
+    doc.setFont('times', grassetto ? 'bold' : 'normal'); doc.setFontSize(dimensione);
+    doc.text(testo, W / 2, y, { align: 'center' }); y += dimensione + 8;
+  };
+  const sinistra = (testo, dimensione = 11, grassetto = false) => {
+    doc.setFont('times', grassetto ? 'bold' : 'normal'); doc.setFontSize(dimensione);
+    for (const riga of doc.splitTextToSize(testo, W - 112)) {
+      if (y > H - 70) nuovaPagina();
+      doc.text(riga, 56, y); y += dimensione + 5;
+    }
+  };
+  nuovaPagina();
+  doc.addImage(logo, 'PNG', W / 2 - 45, y, 90, 78); y += 96;
+  centro('NUCLEO OPERATIVO EMERGENZA RIETI', 16, true);
+  centro('PROTEZIONE CIVILE — CODICE 210', 13, true);
+  centro('Protezione Civile Regione Lazio', 11);
+  y += 6; centro('REPORT MENSILE DI ATTIVITÀ', 15, true);
+  centro(nomeMese.toUpperCase(), 13, true);
+  doc.setDrawColor(11, 31, 58); doc.rect(56, y, W - 112, 52);
+  doc.setFont('times', 'normal'); doc.setFontSize(11);
+  doc.text(`Periodo di riferimento: ${mese}/${anno}`, 68, y + 20);
+  doc.text(`Data di emissione: ${new Date().toLocaleDateString('it-IT')}`, 68, y + 38);
+  doc.text('Reparto: N.O.E. Rieti — Codice 210', W / 2 + 30, y + 20);
+  y += 78;
+  const oreTot = orePerVolontario(servizi).reduce((t, v) => t + v.ore, 0);
+  const kmTot = servizi.reduce((t, s) => t + (Number(s.kmPercorsi) || 0), 0);
+  centro('1. RIEPILOGO ATTIVITÀ', 13, true);
+  sinistra(`Servizi svolti: ${servizi.length}    Ore totali: ${fmtOre(oreTot)}    Chilometri totali: ${kmTot} km`);
+  sinistra(`Personale impiegato: ${orePerVolontario(servizi).length} volontari`);
+  y += 8; centro('2. SERVIZI SVOLTI', 13, true);
+  servizi.forEach((s, i) => {
+    if (y > H - 150) nuovaPagina();
+    sinistra(`${i + 1}. ${s.data}  ${s.oraInizio || ''}–${s.oraFine || ''}  ${String(s.tipo || 'Servizio').toUpperCase()}  (${fmtOre(durataOre(s.oraInizio, s.oraFine))})`, 11, true);
+    sinistra(`Mezzo: ${s.mezzo || 'Nessun mezzo'}${s.kmIniziali !== '' && s.kmIniziali != null ? ` · Km ${s.kmIniziali} → ${s.kmFinali} (${s.kmPercorsi} km)` : ''}`);
+    sinistra(`Personale: ${s.operatori || ''}`);
+    sinistra(`Motivazione: ${formalizzaMotivazione(s.tipo, s.motivazione, s.noteChiusura)}`);
+    y += 4; centro('- - - - - - - - - - - - - - - - - - - - -', 10); y += 4;
+  });
+  if (y > H - 220) nuovaPagina();
+  centro('3. PERSONALE IMPIEGATO', 13, true);
+  for (const v of orePerVolontario(servizi))
+    sinistra(`${v.nome}: ${v.servizi} servizi · ${fmtOre(v.ore)}`);
+  y += 8; centro('4. MEZZI E CHILOMETRI', 13, true);
+  const perMezzo = new Map();
+  for (const s of servizi) if (s.mezzo) perMezzo.set(s.mezzo, (perMezzo.get(s.mezzo) || 0) + (Number(s.kmPercorsi) || 0));
+  for (const [mezzo, km] of perMezzo) sinistra(`${mezzo}: ${km} km percorsi nel mese`);
+  if (rifornimenti.length) {
+    y += 8; centro('5. RIFORNIMENTI', 13, true);
+    for (const r of rifornimenti)
+      sinistra(`${r.data} ${r.ora || ''} · ${r.mezzo}: ${r.litri || '—'} litri · € ${r.importo || '—'}`);
+  }
+  if (y > H - 190) nuovaPagina();
+  y += 26;
+  const colW = (W - 112) / 3;
+  doc.setFont('times', 'normal'); doc.setFontSize(11);
+  doc.text('Il Responsabile App', 56 + colW / 2, y, { align: 'center' });
+  doc.text('Il Presidente', 56 + colW * 2.5, y, { align: 'center' });
+  y += 58;
+  doc.line(66, y, 56 + colW - 10, y);
+  doc.line(56 + colW * 2 + 10, y, W - 66, y);
+  doc.rect(56 + colW + 14, y - 62, colW - 28, 72);
+  doc.setFontSize(10); doc.text('TIMBRO', W / 2, y - 24, { align: 'center' });
+  return doc;
+}
+async function vistaReport() {
+  const report = [...await leggiSezione('report')]
+    .sort((a, b) => String(b.periodo || '').localeCompare(String(a.periodo || '')));
+  const ora = new Date();
+  $('#contenuto').innerHTML = `<h2>Report</h2>
+    ${isCreatore() ? `<div class="carta">
+      <div class="riga">
+        <label>Mese <select id="mese">${Array.from({length:12},(_,i) =>
+          `<option value="${String(i+1).padStart(2,'0')}" ${i === ora.getMonth() ? 'selected' : ''}>${String(i+1).padStart(2,'0')}</option>`).join('')}</select></label>
+        <label>Anno <input id="anno" type="number" value="${ora.getFullYear()}" style="width:110px"></label>
+      </div>
+      <div class="azioni">
+        <button class="btn" id="genera">Genera e salva report</button>
+        <button class="btn secondario" id="carica">Carica report</button>
+      </div></div>` : '<p class="muted">Generazione e caricamento riservati al Creatore App.</p>'}
+    <h3>Report archiviati (${report.length})</h3><div id="lista"></div>`;
+  $('#lista').innerHTML = report.length ? report.map(r => `
+    <article class="scheda"><h3>${esc(r.titolo || r.periodo)}</h3>
+      <p class="muted">Periodo ${esc(r.periodo || '')} · ${esc(r.dataCaricamento || '')}</p>
+      <div class="azioni">
+        <button class="btn piccolo" data-scarica="${r.id}">Scarica PDF</button>
+        ${isCreatore() ? `<button class="btn pericolo piccolo" data-elimina="${r.id}">Elimina</button>` : ''}
+      </div></article>`).join('') : '<p class="muted">Nessun report archiviato.</p>';
+  document.querySelectorAll('[data-scarica]').forEach(b => b.onclick = async () => {
+    const r = report.find(x => x.id === b.dataset.scarica);
+    if (r.fileUrl?.startsWith('data:application/pdf')) {
+      // Timbra anche i report archiviati con la filigrana, senza modificare l'originale
+      try {
+        const { PDFDocument, rgb } = await import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm');
+        const pdf = await PDFDocument.load(r.fileUrl.split(',')[1], { ignoreEncryption: true });
+        const img = await pdf.embedPng(await (await fetch('assets/logo-noe-grigio.png')).arrayBuffer());
+        for (const pagina of pdf.getPages()) {
+          const { width, height } = pagina.getSize();
+          const lw = Math.min(470, width * 0.8), lh = lw * 592 / 683;
+          pagina.drawImage(img, { x: (width - lw) / 2, y: (height - lh) / 2, width: lw, height: lh, opacity: 0.20 });
+        }
+        scaricaBlob(new Blob([await pdf.save()], { type: 'application/pdf' }), r.fileName || `report-${r.periodo}.pdf`);
+      } catch { scaricaBase64(r.fileUrl, r.fileName || 'report.pdf'); }
+    } else if (r.fileUrl) scaricaBase64(r.fileUrl, r.fileName || 'report.pdf');
+  });
+  document.querySelectorAll('[data-elimina]').forEach(b => b.onclick = async () => {
+    const r = report.find(x => x.id === b.dataset.elimina);
+    if (confirm(`Eliminare il report «${r.titolo || r.periodo}» (${r.periodo})? Andrà nel cestino.`)) {
+      await eliminaRecord('report', r.id); vai('report');
+    }
+  });
+  const genera = $('#genera');
+  if (genera) genera.onclick = async () => {
+    const periodo = `${$('#anno').value}-${$('#mese').value}`;
+    const esistente = report.find(r => r.periodo === `${$('#mese').value}/${$('#anno').value}`);
+    if (esistente && !confirm(`Il report ${$('#mese').value}/${$('#anno').value} esiste già. Sostituirlo con la nuova generazione?`)) return;
+    const [storico, rifornimenti] = await Promise.all([leggiSezione('storico'), leggiSezione('rifornimenti')]);
+    const servizi = storico.filter(s => String(s.data).startsWith(periodo))
+      .sort((a, b) => String(a.data + a.oraInizio).localeCompare(String(b.data + b.oraInizio)));
+    if (!servizi.length) return alert('Nessun servizio in questo mese.');
+    const doc = await generaPdfReport(periodo, servizi,
+      rifornimenti.filter(r => String(r.data).startsWith(periodo)));
+    const blob = doc.output('blob');
+    scaricaBlob(blob, `report-mensile-${$('#mese').value}-${$('#anno').value}.pdf`);
+    if (blob.size <= LIMITE_PDF_BYTE) {
+      const dati = { titolo: `Report ${$('#mese').value}/${$('#anno').value}`,
+        periodo: `${$('#mese').value}/${$('#anno').value}`, mese: $('#mese').value, anno: $('#anno').value,
+        categoria: 'Rapporto mensile', fileName: `report-mensile-${$('#mese').value}-${$('#anno').value}.pdf`,
+        fileUrl: await leggiFileBase64(blob), dataCaricamento: oggi() };
+      await salvaRecord('report', dati, esistente?.id || null);
+      vai('report');
+    } else alert('Report scaricato, ma troppo pesante per essere archiviato nel piano gratuito: caricalo in versione compressa.');
+  };
+  const carica = $('#carica');
+  if (carica) carica.onclick = () => {
+    const modale = apriModale('Carica report', `
+      <form id="form-report">
+        <label>Titolo <input name="titolo" required></label>
+        <label>Mese (MM) <input name="mese" maxlength="2" required></label>
+        <label>Anno (AAAA) <input name="anno" maxlength="4" required></label>
+        <label>File PDF (max ${Math.round(LIMITE_PDF_BYTE/1024)} KB)
+          <input type="file" name="file" accept="application/pdf" required></label>
+        <button class="btn" type="submit">Carica report</button>
+      </form>`);
+    modale.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      const f = new FormData(e.target), file = f.get('file');
+      if (file.size > LIMITE_PDF_BYTE) return alert('PDF troppo pesante per il piano gratuito: comprimilo e riprova.');
+      await salvaRecord('report', { titolo: f.get('titolo'), mese: f.get('mese'), anno: f.get('anno'),
+        periodo: `${f.get('mese')}/${f.get('anno')}`, categoria: 'Rapporto mensile',
+        fileName: file.name, fileUrl: await leggiFileBase64(file), dataCaricamento: oggi() });
+      modale.remove(); vai('report');
+    };
+  };
+}
+
+// ---------- gestione accessi (solo Creatore App) ----------
+async function vistaGestioneAccessi() {
+  if (!isCreatore()) { $('#contenuto').innerHTML = '<p>Sezione riservata al Creatore App.</p>'; return; }
+  let attesa = [], volontari = await leggiSezione('volontari');
+  if (!DEMO) {
+    const snap = await fs.getDocs(fs.collection(db, 'registrazioniInAttesa'));
+    attesa = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.stato === 'in attesa');
+  }
+  $('#contenuto').innerHTML = `<h2>Gestione accessi</h2>
+    <h3>Registrazioni in attesa di approvazione (${attesa.length})</h3>
+    ${attesa.map(r => `<article class="scheda">
+      ${r.foto ? `<img class="foto" style="max-width:120px" src="${r.foto}" alt="Foto ${esc(r.nome)}">` : ''}
+      <h3>${esc(r.nome)}</h3><p class="muted">${esc(mascheraEmail(r.email))} · ${esc(r.telefono || '')}</p>
+      <label>Ruolo <select id="ruolo-${r.id}">${RUOLI.map(x =>
+        `<option ${x === 'VOLONTARIO' ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <div class="azioni">
+        <button class="btn piccolo" data-approva="${r.id}">Approva</button>
+        <button class="btn pericolo piccolo" data-rifiuta="${r.id}">Rifiuta</button>
+      </div></article>`).join('') || '<p class="muted">Nessuna registrazione in attesa.</p>'}
+    <h3>Volontari registrati</h3>
+    ${volontari.map(v => `<article class="scheda"><h3>${esc(v.nome)}</h3>
+      <p class="muted">${esc(v.ruolo || '')} · ${esc(mascheraEmail(v.email))}</p>
+      <div class="azioni"><button class="btn secondario piccolo" data-reset="${esc(v.email || '')}">Reimposta password</button></div>
+      </article>`).join('')}
+    <p class="muted">Le password non sono visibili a nessuno, nemmeno al Creatore App:
+    «Reimposta password» invia al volontario il link per sceglierne una nuova.</p>`;
+  document.querySelectorAll('[data-approva]').forEach(b => b.onclick = async () => {
+    const r = attesa.find(x => x.id === b.dataset.approva);
+    const ruoloScelto = document.getElementById(`ruolo-${r.id}`).value;
+    await fs.setDoc(fs.doc(db, 'users', r.id),
+      { nome: r.nome, email: r.email, ruolo: ruoloScelto, approvato: true });
+    await salvaRecord('volontari', { nome: r.nome, email: r.email, telefono: r.telefono || '',
+      codiceFiscale: r.codiceFiscale || '', foto: r.foto || '', ruolo: ruoloScelto,
+      stato: 'Attivo', uid: r.id, note: '' });
+    // Collega eventuali servizi storici in attesa di registrazione
+    const storico = await leggiSezione('storico', true);
+    for (const s of storico) {
+      const pendenti = parseDettaglio(s.operatoriInAttesaRegistrazione);
+      const mio = pendenti.find(p => p.email?.toLowerCase() === r.email.toLowerCase() ||
+        p.nome?.toLowerCase() === r.nome.toLowerCase());
+      if (!mio) continue;
+      const dettaglio = [...parseDettaglio(s.operatoriDettaglio),
+        { nome: r.nome, ruoloOperativo: mio.ruoloOperativo, mansioniSpuntate: true }];
+      const { id, ...dati } = s;
+      await salvaRecord('storico', { ...dati,
+        operatoriDettaglio: JSON.stringify(dettaglio),
+        operatori: dettaglio.map(d => `${d.nome} (${d.ruoloOperativo})`).join(', '),
+        operatoriInAttesaRegistrazione: JSON.stringify(pendenti.filter(p => p !== mio)),
+        noteChiusura: String(s.noteChiusura || '').replace(/Operatore non ancora registrato:[^\n]*\n?/g, '').trim()
+      }, id);
+    }
+    await fs.updateDoc(fs.doc(db, 'registrazioniInAttesa', r.id), { stato: 'approvata' });
+    vai('gestione-accessi');
+  });
+  document.querySelectorAll('[data-rifiuta]').forEach(b => b.onclick = async () => {
+    if (confirm('Rifiutare questa registrazione?')) {
+      await fs.updateDoc(fs.doc(db, 'registrazioniInAttesa', b.dataset.rifiuta), { stato: 'rifiutata' });
+      vai('gestione-accessi');
+    }
+  });
+  document.querySelectorAll('[data-reset]').forEach(b => b.onclick = async () => {
+    if (!b.dataset.reset) return alert('Email mancante per questo volontario.');
+    if (DEMO) return avvisoDemo();
+    await fbAuth.sendPasswordResetEmail(auth, b.dataset.reset);
+    alert('Link di reimpostazione inviato al volontario.');
+  });
+}
+// ---------- dati e backup / cestino ----------
+async function vistaDati() {
+  const sezioni = Object.keys(COLLEZIONI);
+  const conteggi = {};
+  for (const s of sezioni) conteggi[s] = (await leggiSezione(s)).length;
+  let cestino = [];
+  if (!DEMO && isManager()) {
+    for (const s of sezioni) {
+      const snap = await fs.getDocs(fs.query(fs.collection(db, COLLEZIONI[s]),
+        fs.where('eliminato', '==', true), fs.limit(50)));
+      cestino.push(...snap.docs.map(d => ({ sezione: s, id: d.id, ...d.data() })));
+    }
+  }
+  $('#contenuto').innerHTML = `<h2>Dati e backup</h2>
+    <div class="carta"><table>${sezioni.map(s =>
+      `<tr><td>${s}</td><td><strong>${conteggi[s]}</strong></td></tr>`).join('')}
+      <tr><td><strong>Totale</strong></td><td><strong>${Object.values(conteggi).reduce((a,b)=>a+b,0)}</strong></td></tr>
+    </table>
+    <div class="azioni"><button class="btn" id="esporta">Scarica backup JSON</button></div>
+    <p class="muted">Il backup contiene dati personali: conservalo in un luogo sicuro, non condividerlo.</p></div>
+    <h3>Cestino (${cestino.length})</h3>
+    ${cestino.map(r => `<article class="scheda"><h3>${esc(r.titolo || r.nome || r.tipo || r.id)}</h3>
+      <p class="muted">${esc(r.sezione)} · eliminato ${esc(r.eliminatoIl || '')} da ${esc(r.eliminatoDa || '')}</p>
+      <div class="azioni"><button class="btn secondario piccolo" data-ripristina="${r.sezione}|${r.id}">Ripristina</button></div>
+      </article>`).join('') || '<p class="muted">Cestino vuoto.</p>'}`;
+  $('#esporta').onclick = async () => {
+    const backup = {};
+    for (const s of sezioni) backup[s] = await leggiSezione(s, true);
+    scaricaBlob(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }),
+      `backup-noe-rieti-${oggi()}.json`);
+  };
+  document.querySelectorAll('[data-ripristina]').forEach(b => b.onclick = async () => {
+    const [s, id] = b.dataset.ripristina.split('|');
+    await fs.updateDoc(fs.doc(db, COLLEZIONI[s], id), { eliminato: false });
+    cache.delete(s); vai('dati');
+  });
+}
+avvia().catch(err => {
+  appEl.innerHTML = `<div class="login-wrap"><div class="errore">Avvio non riuscito: ${esc(err.message || err)}</div></div>`;
+});
