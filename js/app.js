@@ -588,6 +588,38 @@ async function vistaGenerica(nome) {
       if (!confirm('Eliminare questo elemento? Andrà nel cestino e potrà essere ripristinato.')) return;
       await eliminaRecord(nome, b.dataset.elimina); vai(nome);
     });
+    document.querySelectorAll('[data-modifica-volontario]').forEach(b => b.onclick = () => {
+      const v = volontari.find(x => x.id === b.dataset.modificaVolontario);
+      const suoi = Array.isArray(v.corsi) ? v.corsi : [];
+      const modale = apriModale(`Modifica scheda di ${v.nome}`, `
+        <form id="form-volontario">
+          <label>Nome e cognome <input name="nome" value="${esc(v.nome || '')}" required></label>
+          <label>Telefono <input name="telefono" value="${esc(v.telefono || '')}" inputmode="tel"></label>
+          <label>Email <input value="${esc(v.email || '')}" readonly></label>
+          <label>Codice fiscale <input name="codiceFiscale" value="${esc(v.codiceFiscale || '')}" maxlength="16" style="text-transform:uppercase"></label>
+          <label>Gruppo sanguigno <input name="gruppoSanguigno" value="${esc(v.gruppoSanguigno || '')}"></label>
+          <label>Foto <input type="file" name="foto" accept="image/*"></label>
+          <label>Note <textarea name="note" rows="3">${esc(v.note || '')}</textarea></label>
+          <strong>Corsi / medaglie</strong>
+          ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
+          <button class="btn" type="submit">Salva scheda</button>
+        </form>`);
+      modale.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        const { id, ...dati } = v;
+        dati.nome = f.get('nome');
+        dati.telefono = f.get('telefono');
+        dati.codiceFiscale = String(f.get('codiceFiscale') || '').toUpperCase();
+        dati.gruppoSanguigno = f.get('gruppoSanguigno');
+        dati.note = f.get('note');
+        dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
+        const foto = f.get('foto');
+        if (foto && foto.size) dati.foto = await comprimiFoto(foto, 500);
+        await salvaRecord('volontari', dati, id);
+        modale.remove(); vai('volontari');
+      };
+    });
     document.querySelectorAll('[data-corsi]').forEach(b => b.onclick = () => {
       const v = volontari.find(x => x.id === b.dataset.corsi);
       const suoi = Array.isArray(v.corsi) ? v.corsi : [];
@@ -695,7 +727,8 @@ async function vistaVolontari() {
             <p class="muted">${esc(v.note || '')}</p>`
           : `<p class="muted">Contatti riservati ai responsabili.</p>`}
           ${isManager() ? `<div class="azioni"><button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button>
-            <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi / medaglie</button></div>` : ''}
+            <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi / medaglie</button>
+            <button class="btn secondario piccolo" data-modifica-volontario="${v.id}">Modifica scheda</button></div>` : ''}
         </article>`;
       }).join('') || '<p class="muted">Nessun volontario.</p>';
     document.querySelectorAll('[data-ruolo]').forEach(b => b.onclick = async () => {
@@ -705,6 +738,38 @@ async function vistaVolontari() {
         await salvaRecord('volontari', { ...v, ruolo: nuovo.toUpperCase() }, v.id);
         delete v.id; vai('volontari');
       }
+    });
+    document.querySelectorAll('[data-modifica-volontario]').forEach(b => b.onclick = () => {
+      const v = volontari.find(x => x.id === b.dataset.modificaVolontario);
+      const suoi = Array.isArray(v.corsi) ? v.corsi : [];
+      const modale = apriModale(`Modifica scheda di ${v.nome}`, `
+        <form id="form-volontario">
+          <label>Nome e cognome <input name="nome" value="${esc(v.nome || '')}" required></label>
+          <label>Telefono <input name="telefono" value="${esc(v.telefono || '')}" inputmode="tel"></label>
+          <label>Email <input value="${esc(v.email || '')}" readonly></label>
+          <label>Codice fiscale <input name="codiceFiscale" value="${esc(v.codiceFiscale || '')}" maxlength="16" style="text-transform:uppercase"></label>
+          <label>Gruppo sanguigno <input name="gruppoSanguigno" value="${esc(v.gruppoSanguigno || '')}"></label>
+          <label>Foto <input type="file" name="foto" accept="image/*"></label>
+          <label>Note <textarea name="note" rows="3">${esc(v.note || '')}</textarea></label>
+          <strong>Corsi / medaglie</strong>
+          ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
+          <button class="btn" type="submit">Salva scheda</button>
+        </form>`);
+      modale.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        const { id, ...dati } = v;
+        dati.nome = f.get('nome');
+        dati.telefono = f.get('telefono');
+        dati.codiceFiscale = String(f.get('codiceFiscale') || '').toUpperCase();
+        dati.gruppoSanguigno = f.get('gruppoSanguigno');
+        dati.note = f.get('note');
+        dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
+        const foto = f.get('foto');
+        if (foto && foto.size) dati.foto = await comprimiFoto(foto, 500);
+        await salvaRecord('volontari', dati, id);
+        modale.remove(); vai('volontari');
+      };
     });
     document.querySelectorAll('[data-corsi]').forEach(b => b.onclick = () => {
       const v = volontari.find(x => x.id === b.dataset.corsi);
@@ -896,6 +961,38 @@ async function vistaDocumentazione() {
       if (confirm('Eliminare il documento? Andrà nel cestino.')) {
         await eliminaRecord('documentazione', b.dataset.elimina); vai('documentazione');
       }
+    });
+    document.querySelectorAll('[data-modifica-volontario]').forEach(b => b.onclick = () => {
+      const v = volontari.find(x => x.id === b.dataset.modificaVolontario);
+      const suoi = Array.isArray(v.corsi) ? v.corsi : [];
+      const modale = apriModale(`Modifica scheda di ${v.nome}`, `
+        <form id="form-volontario">
+          <label>Nome e cognome <input name="nome" value="${esc(v.nome || '')}" required></label>
+          <label>Telefono <input name="telefono" value="${esc(v.telefono || '')}" inputmode="tel"></label>
+          <label>Email <input value="${esc(v.email || '')}" readonly></label>
+          <label>Codice fiscale <input name="codiceFiscale" value="${esc(v.codiceFiscale || '')}" maxlength="16" style="text-transform:uppercase"></label>
+          <label>Gruppo sanguigno <input name="gruppoSanguigno" value="${esc(v.gruppoSanguigno || '')}"></label>
+          <label>Foto <input type="file" name="foto" accept="image/*"></label>
+          <label>Note <textarea name="note" rows="3">${esc(v.note || '')}</textarea></label>
+          <strong>Corsi / medaglie</strong>
+          ${CORSI.map(([nome, icona]) => `<label class="corso-check"><input type="checkbox" name="corso" value="${esc(nome)}" ${suoi.includes(nome) ? 'checked' : ''}> ${icona} ${esc(nome)}</label>`).join('')}
+          <button class="btn" type="submit">Salva scheda</button>
+        </form>`);
+      modale.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        const { id, ...dati } = v;
+        dati.nome = f.get('nome');
+        dati.telefono = f.get('telefono');
+        dati.codiceFiscale = String(f.get('codiceFiscale') || '').toUpperCase();
+        dati.gruppoSanguigno = f.get('gruppoSanguigno');
+        dati.note = f.get('note');
+        dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
+        const foto = f.get('foto');
+        if (foto && foto.size) dati.foto = await comprimiFoto(foto, 500);
+        await salvaRecord('volontari', dati, id);
+        modale.remove(); vai('volontari');
+      };
     });
     document.querySelectorAll('[data-corsi]').forEach(b => b.onclick = () => {
       const v = volontari.find(x => x.id === b.dataset.corsi);
