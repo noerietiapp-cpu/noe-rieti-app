@@ -718,7 +718,7 @@ async function vistaVolontari() {
         return `<article class="scheda">
           <div class="volontario-top">
             ${v.foto ? `<img class="foto" style="max-width:140px" src="${v.foto}" alt="Foto ${esc(v.nome)}">` : '<div></div>'}
-            <div class="medaglie-box"><strong>Medaglie corsi</strong>${medaglieHtml(v)}</div>
+            <div class="medaglie-box"><strong>Corsi</strong>${medaglieHtml(v)}</div>
           </div>
           <h3>${esc(v.nome)} <span class="badge giallo">${esc(v.ruolo || '')}</span></h3>
           <p><strong>${o.servizi}</strong> servizi · <strong>${fmtOre(o.ore)}</strong> totali</p>
