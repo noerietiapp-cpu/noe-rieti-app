@@ -376,9 +376,20 @@ function vistaAltro() {
   document.querySelectorAll('[data-vai]').forEach(b => b.onclick = () => vai(b.dataset.vai));
   return Promise.resolve();
 }
+function compleannoOggi(volontario) {
+  const cf = String(volontario.codiceFiscale || '').toUpperCase();
+  if (cf.length !== 16) return false;
+  const mesi = { A:1, B:2, C:3, D:4, E:5, H:6, L:7, M:8, P:9, R:10, S:11, T:12 };
+  const mese = mesi[cf[8]];
+  let giorno = Number(cf.slice(9, 11));
+  if (giorno > 40) giorno -= 40;
+  const ora = new Date();
+  return mese === ora.getMonth() + 1 && giorno === ora.getDate();
+}
 async function vistaPanoramica() {
-  const [turni, storico, mezzi, bacheca] = await Promise.all(
-    ['turni','storico','mezzi','bacheca'].map(s => leggiSezione(s)));
+  const [turni, storico, mezzi, bacheca, volontari] = await Promise.all(
+    ['turni','storico','mezzi','bacheca','volontari'].map(s => leggiSezione(s)));
+  const compleanni = volontari.filter(v => v.email !== 'noerietiapp@gmail.com' && compleannoOggi(v));
   let registrazioniInAttesa = 0;
   if (isCreatore() && !DEMO) {
     try {
@@ -403,6 +414,7 @@ async function vistaPanoramica() {
       <h2>NUCLEO OPERATIVO EMERGENZA RIETI</h2>
       <div>PROTEZIONE CIVILE — CODICE 210</div>
     </section>
+    ${compleanni.length ? `<div class="carta compleanno"><span class="torta">🎂</span><div><strong>Auguri ${compleanni.map(v => esc(v.nome)).join(', ')}!</strong><br>Buon compleanno da tutto il N.O.E. Rieti 210.</div></div>` : ''}
     ${registrazioniInAttesa ? `<div class="carta"><strong>${registrazioniInAttesa} registrazione/i in attesa di approvazione.</strong>
        Controlli foto e dati, scelga il ruolo e approvi o rifiuti.
        <div class="azioni"><button class="btn" data-vai="gestione-accessi">Vai a Gestione accessi</button></div></div>` : ''}
