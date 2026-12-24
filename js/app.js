@@ -925,7 +925,7 @@ const DOCUMENTI_STATICI = [
   { titolo: 'Manuale Operativo N.O.E. Rieti 210', file: 'documenti/Manuale_Operativo_NOE_Rieti_210.pdf' },
   { titolo: 'Modulo 1 — Dimissioni Socio Volontario', file: 'documenti/Modulo_1_Dimissioni_Socio_Volontario_NOE_Rieti.pdf' },
   { titolo: 'Modulo 2 — Dimissioni Carica Consiglio Direttivo', file: 'documenti/Modulo_2_Dimissioni_Carica_Consiglio_Direttivo_NOE_Rieti.pdf' },
-  { titolo: 'Richiesta Articolo 39', file: 'documenti/Richiesta_Articolo_39_NOE_Rieti_v3.pdf' }
+  { titolo: 'Richiesta Articolo 39', file: 'documenti/Richiesta_Articolo_39_NOE_Rieti_v4.pdf', nota: 'Deve essere approvato, firmato e timbrato dal Presidente.' }
 ];
 async function vistaDocumentazione() {
   const documenti = await leggiSezione('documentazione');
@@ -942,11 +942,11 @@ async function vistaDocumentazione() {
     <input class="ricerca" id="cerca" type="search" placeholder="Cerca documento…"><div id="lista"></div>`;
   const disegna = filtro => {
     const statici = DOCUMENTI_STATICI.filter(d => d.titolo.toLowerCase().includes(filtro.toLowerCase()))
-      .map(d => `<article class="scheda"><h3>${esc(d.titolo)}</h3>
+      .map(d => `<article class="scheda"><h3>${esc(d.titolo)}</h3>${d.nota ? `<p class="attenzione"><strong>${esc(d.nota)}</strong></p>` : ''}
         <div class="azioni"><a class="btn piccolo" href="${d.file}" target="_blank" rel="noopener">Apri</a>
         <a class="btn secondario piccolo" href="${d.file}" download>Scarica</a></div></article>`);
     const caricati = tuttiCaricati.filter(d => (d.titolo || '').toLowerCase().includes(filtro.toLowerCase()))
-      .map(d => `<article class="scheda"><h3>${esc(d.titolo)}</h3>
+      .map(d => `<article class="scheda"><h3>${esc(d.titolo)}</h3>${d.nota ? `<p class="attenzione"><strong>${esc(d.nota)}</strong></p>` : ''}
         <p class="muted">${d.riservato ? '<span class="badge giallo">Solo Responsabile App</span> ' : ''}${esc(d.dataCaricamento || '')} · ${esc(d.fileName || '')}</p>
         <div class="azioni">
           <button class="btn piccolo" data-apri="${d.id}">Apri</button>
