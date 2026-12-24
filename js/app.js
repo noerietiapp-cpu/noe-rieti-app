@@ -324,13 +324,13 @@ const VOCI_ALTRO = [
 function mostraApp() {
   appEl.innerHTML = `
   <header class="testata">
-    <div class="marchio-utente">
+    <div class="testata-titolo"><h1>N.O.E. RIETI 210</h1><div class="sotto">Protezione Civile — Codice 210</div></div>
+    <div class="testata-logo-foto">
+      <span></span>
       <img class="logo" src="assets/logo-noe.png" alt="Logo N.O.E. Rieti">
-      ${profilo?.foto ? `<img class="foto-utente" src="${profilo.foto}" alt="Foto di ${esc(profilo.nome || 'volontario')}">` : ''}
+      ${profilo?.foto ? `<img class="foto-utente" src="${profilo.foto}" alt="Foto di ${esc(profilo.nome || 'volontario')}">` : '<span></span>'}
     </div>
-    <div><h1>N.O.E. RIETI 210</h1><div class="sotto">Protezione Civile — Codice 210</div></div>
-    <div class="spazio"></div>
-    <div class="utente-chip">${esc(profilo?.nome || '')}<br><span class="muted">${esc(ruolo())}</span></div>
+    <div class="utente-chip">${esc(profilo?.nome || '')} · <span class="muted">${esc(ruolo())}</span></div>
     <button class="btn piccolo" id="esci">Esci</button>
     <div class="sede-legale testata-sede">Sede legale: ${SEDE_LEGALE_NOE} · C.F. ${CF_NOE}</div>
   </header>
