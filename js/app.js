@@ -870,8 +870,8 @@ async function generaPdfReport(periodo, servizi, rifornimenti) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
-  const filigrana = await immagineDataUrl('assets/logo-noe-grigio.png');
-  const logo = await immagineDataUrl('assets/logo-noe.png');
+  const filigrana = await immagineDataUrl('assets/logo-noe-grigio-report.jpg');
+  const logo = await immagineDataUrl('assets/logo-noe-report.jpg');
   const [anno, mese] = periodo.split('-');
   const nomeMese = new Date(+anno, +mese - 1, 1).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
   let y = 0, pagina = 0;
@@ -882,7 +882,7 @@ async function generaPdfReport(periodo, servizi, rifornimenti) {
     doc.saveGraphicsState();
     doc.setGState(new doc.GState({ opacity: 0.20 }));
     const lw = 470, lh = lw * 592 / 683;
-    doc.addImage(filigrana, 'PNG', (W - lw) / 2, (H - lh) / 2, lw, lh);
+    doc.addImage(filigrana, 'JPEG', (W - lw) / 2, (H - lh) / 2, lw, lh);
     doc.restoreGraphicsState();
     doc.setTextColor(17, 17, 17);
     y = 56;
@@ -899,7 +899,7 @@ async function generaPdfReport(periodo, servizi, rifornimenti) {
     }
   };
   nuovaPagina();
-  doc.addImage(logo, 'PNG', W / 2 - 45, y, 90, 78); y += 96;
+  doc.addImage(logo, 'JPEG', W / 2 - 45, y, 90, 78); y += 96;
   centro('NUCLEO OPERATIVO EMERGENZA RIETI', 16, true);
   centro('PROTEZIONE CIVILE — CODICE 210', 13, true);
   centro('Protezione Civile Regione Lazio', 11);
@@ -981,7 +981,7 @@ async function vistaReport() {
       try {
         const { PDFDocument, rgb } = await import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm');
         const pdf = await PDFDocument.load(r.fileUrl.split(',')[1], { ignoreEncryption: true });
-        const img = await pdf.embedPng(await (await fetch('assets/logo-noe-grigio.png')).arrayBuffer());
+        const img = await pdf.embedJpg(await (await fetch('assets/logo-noe-grigio-report.jpg')).arrayBuffer());
         for (const pagina of pdf.getPages()) {
           const { width, height } = pagina.getSize();
           const lw = Math.min(470, width * 0.8), lh = lw * 592 / 683;
