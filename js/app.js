@@ -694,9 +694,9 @@ function moduloGenerico(nome, cfg, record) {
 
 // ---------- volontari ----------
 const CORSI = [
-  ['AIB', '🔥'], ['Radio', '📻'], ['Tensostrutture', '⛺'], ['Primo soccorso', '⛑️'],
-  ['Idrogeologico', '🌧️'], ['Neve e ghiaccio', '❄️'], ['Motosega', '🪚'],
-  ['Guida mezzi', '🚙'], ['Droni', '🛸'], ['Cucina', '🍲'], ['Segreteria', '🗂️'], ['Sicurezza', '🦺']
+  ['AIB', '🔥'], ['Radio', '📻'], ['Capi', '⛺'], ['BLS', '⛑️'], ['BLSD', '❤️'],
+  ['Idro', '🌧️'], ['Neve e ghiaccio', '❄️'], ['Motosega', '🪚'],
+  ['Guida mezzi', '🚙'], ['Droni', '🛸'], ['HACCP', '🍲'], ['Segreteria', '🗂️'], ['Sicurezza', '🦺']
 ];
 function medaglieHtml(v) {
   const suoi = Array.isArray(v.corsi) ? v.corsi : [];
