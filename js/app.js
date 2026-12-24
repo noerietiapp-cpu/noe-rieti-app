@@ -615,6 +615,9 @@ async function moduloApriServizio() {
     const mancaAutista = f.get('mezzo') && !dettaglio.some(d => d.ruoloOperativo.includes('Autista'));
     if ((mancaCapo || mancaAutista) &&
         !confirm(`Attenzione: ${mancaCapo ? 'manca il Caposquadra' : ''}${mancaCapo && mancaAutista ? ' e ' : ''}${mancaAutista ? 'manca l\'Autista' : ''}. Aprire comunque?`)) return;
+    const btnApri = e.target.querySelector('button[type="submit"]');
+    if (btnApri.disabled) return;
+    btnApri.disabled = true; btnApri.textContent = 'Apertura in corso…';
     await salvaRecord('turni', {
       data: f.get('data'), oraInizio: f.get('oraInizio'), tipo: f.get('tipo'),
       mezzo: f.get('mezzo'), kmIniziali: f.get('kmIniziali') === '' ? '' : Number(f.get('kmIniziali')),
@@ -643,6 +646,9 @@ function moduloChiudiServizio(t) {
       return alert('Km finali minori dei km iniziali: controlla i valori.');
     const kmPercorsi = (kmFinali !== '' && t.kmIniziali !== '') ? kmFinali - t.kmIniziali : '';
     if (kmPercorsi > 600 && !confirm(`Percorrenza di ${kmPercorsi} km: sembra molto alta. Confermi?`)) return;
+    const btnChiudi = e.target.querySelector('button[type="submit"]');
+    if (btnChiudi.disabled) return;
+    btnChiudi.disabled = true; btnChiudi.textContent = 'Chiusura in corso…';
     const { id, ...dati } = t;
     await salvaRecord('storico', { ...dati, oraFine: f.get('oraFine'), dataFine: oggi(),
       kmFinali, kmPercorsi, noteChiusura: f.get('noteChiusura'), stato: 'Chiuso' });
