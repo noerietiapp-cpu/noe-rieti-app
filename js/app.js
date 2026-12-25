@@ -1339,9 +1339,11 @@ async function vistaDati() {
     <div id="esito-backup"></div>
     <p class="muted">Il backup contiene dati personali: conservalo in un luogo sicuro, non condividerlo. La ricarica aggiunge o aggiorna i record del file, senza cancellare quelli già presenti nell'app.</p></div>
     <h3>Cestino (${cestino.length})</h3>
+    ${isCreatore() && cestino.length ? '<div class="azioni"><button class="btn pericolo" id="svuota-cestino">Svuota cestino</button></div>' : ''}
     ${cestino.map(r => `<article class="scheda"><h3>${esc(r.titolo || r.nome || r.tipo || r.id)}</h3>
       <p class="muted">${esc(r.sezione)} · eliminato ${esc(r.eliminatoIl || '')} da ${esc(r.eliminatoDa || '')}</p>
-      <div class="azioni"><button class="btn secondario piccolo" data-ripristina="${r.sezione}|${r.id}">Ripristina</button></div>
+      <div class="azioni"><button class="btn secondario piccolo" data-ripristina="${r.sezione}|${r.id}">Ripristina</button>
+      ${isCreatore() ? `<button class="btn pericolo piccolo" data-elimina-definitivo="${r.sezione}|${r.id}" data-nome="${esc(r.titolo || r.nome || r.tipo || r.id)}">Elimina definitivamente</button>` : ''}</div>
       </article>`).join('') || '<p class="muted">Cestino vuoto.</p>'}`;
   $('#esporta').onclick = async () => {
     const backup = {};
@@ -1401,6 +1403,36 @@ async function vistaDati() {
     await fs.updateDoc(fs.doc(db, COLLEZIONI[s], id), { eliminato: false });
     cache.delete(s); vai('dati');
   });
+  document.querySelectorAll('[data-elimina-definitivo]').forEach(b => b.onclick = async () => {
+    const [s, id] = b.dataset.eliminaDefinitivo.split('|');
+    if (!confirm(`Eliminare definitivamente "${b.dataset.nome}" dal cestino?\n\nNon si potrà più ripristinare.`)) return;
+    if (DEMO) return avvisoDemo();
+    b.disabled = true;
+    try {
+      await fs.deleteDoc(fs.doc(db, COLLEZIONI[s], id));
+      cache.delete(s); vai('dati');
+    } catch (err) {
+      alert(`Eliminazione non riuscita: ${err.message || err}`);
+      b.disabled = false;
+    }
+  });
+  const btnSvuota = $('#svuota-cestino');
+  if (btnSvuota) btnSvuota.onclick = async () => {
+    if (!confirm(`Svuotare tutto il cestino?\n\nVerranno eliminati definitivamente ${cestino.length} elementi. Non si potranno più ripristinare.`)) return;
+    if (DEMO) return avvisoDemo();
+    btnSvuota.disabled = true;
+    try {
+      for (const r of cestino) {
+        await fs.deleteDoc(fs.doc(db, COLLEZIONI[r.sezione], r.id));
+        cache.delete(r.sezione);
+      }
+      alert(`Cestino svuotato: ${cestino.length} elementi eliminati definitivamente.`);
+      vai('dati');
+    } catch (err) {
+      alert(`Svuotamento non riuscito: ${err.message || err}`);
+      btnSvuota.disabled = false;
+    }
+  };
 }
 avvia().catch(err => {
   appEl.innerHTML = `<div class="login-wrap"><div class="errore">Avvio non riuscito: ${esc(err.message || err)}</div></div>`;
