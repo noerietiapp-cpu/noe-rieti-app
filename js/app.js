@@ -1316,6 +1316,43 @@ async function vistaGestioneAccessi() {
     alert('Link di reimpostazione inviato al volontario.');
   });
 }
+// Conferma con la password dell'account per le operazioni delicate
+function confermaPassword(azione) {
+  if (DEMO) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.innerHTML = `<form method="dialog" style="min-width:min(320px,85vw)">
+      <h3>Conferma con password</h3>
+      <p>Per ${esc(azione)} inserisci la password del tuo account.</p>
+      <label>Password <input type="password" id="pwd-conferma" required autocomplete="current-password"></label>
+      <div class="errore" id="errore-pwd" hidden></div>
+      <div class="azioni">
+        <button class="btn secondario" type="button" id="pwd-annulla">Annulla</button>
+        <button class="btn" type="submit" id="pwd-ok">Conferma</button>
+      </div></form>`;
+    document.body.appendChild(dlg);
+    const chiudi = valore => { dlg.close(); dlg.remove(); resolve(valore); };
+    dlg.querySelector('#pwd-annulla').onclick = () => chiudi(false);
+    dlg.addEventListener('cancel', e => { e.preventDefault(); chiudi(false); });
+    dlg.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      const btn = dlg.querySelector('#pwd-ok');
+      const errore = dlg.querySelector('#errore-pwd');
+      btn.disabled = true; btn.textContent = 'Verifica…'; errore.hidden = true;
+      try {
+        const cred = fbAuth.EmailAuthProvider.credential(utente.email, dlg.querySelector('#pwd-conferma').value);
+        await fbAuth.reauthenticateWithCredential(auth.currentUser, cred);
+        chiudi(true);
+      } catch {
+        errore.hidden = false;
+        errore.textContent = 'Password non corretta. Riprova.';
+        btn.disabled = false; btn.textContent = 'Conferma';
+      }
+    };
+    dlg.showModal();
+    dlg.querySelector('#pwd-conferma').focus();
+  });
+}
 // ---------- dati e backup / cestino ----------
 async function vistaDati() {
   const sezioni = Object.keys(COLLEZIONI);
@@ -1370,6 +1407,7 @@ async function vistaDati() {
         const totale = valide.reduce((n, s) => n + backup[s].length, 0);
         const dettaglio = valide.map(s => `${s}: ${backup[s].length}`).join('\n');
         if (!confirm(`Ricaricare questo backup?\n\n${dettaglio}\n\nTotale: ${totale} record.\nI record già presenti verranno aggiornati, quelli nuovi aggiunti. Nessun record verrà cancellato.`)) return;
+        if (!await confermaPassword('ricaricare il backup')) return;
         if (DEMO) return avvisoDemo();
         btnImporta.disabled = true;
         let scritti = 0;
@@ -1406,6 +1444,7 @@ async function vistaDati() {
   document.querySelectorAll('[data-elimina-definitivo]').forEach(b => b.onclick = async () => {
     const [s, id] = b.dataset.eliminaDefinitivo.split('|');
     if (!confirm(`Eliminare definitivamente "${b.dataset.nome}" dal cestino?\n\nNon si potrà più ripristinare.`)) return;
+    if (!await confermaPassword('eliminare definitivamente questo elemento')) return;
     if (DEMO) return avvisoDemo();
     b.disabled = true;
     try {
@@ -1419,6 +1458,7 @@ async function vistaDati() {
   const btnSvuota = $('#svuota-cestino');
   if (btnSvuota) btnSvuota.onclick = async () => {
     if (!confirm(`Svuotare tutto il cestino?\n\nVerranno eliminati definitivamente ${cestino.length} elementi. Non si potranno più ripristinare.`)) return;
+    if (!await confermaPassword('svuotare il cestino')) return;
     if (DEMO) return avvisoDemo();
     btnSvuota.disabled = true;
     try {
