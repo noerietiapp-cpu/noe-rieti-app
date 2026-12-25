@@ -1334,8 +1334,10 @@ async function vistaDati() {
       `<tr><td>${s}</td><td><strong>${conteggi[s]}</strong></td></tr>`).join('')}
       <tr><td><strong>Totale</strong></td><td><strong>${Object.values(conteggi).reduce((a,b)=>a+b,0)}</strong></td></tr>
     </table>
-    <div class="azioni"><button class="btn" id="esporta">Scarica backup JSON</button></div>
-    <p class="muted">Il backup contiene dati personali: conservalo in un luogo sicuro, non condividerlo.</p></div>
+    <div class="azioni"><button class="btn" id="esporta">Scarica backup JSON</button>
+    ${isCreatore() ? '<button class="btn secondario" id="importa">Ricarica backup JSON</button><input type="file" id="file-backup" accept=".json,application/json" hidden>' : ''}</div>
+    <div id="esito-backup"></div>
+    <p class="muted">Il backup contiene dati personali: conservalo in un luogo sicuro, non condividerlo. La ricarica aggiunge o aggiorna i record del file, senza cancellare quelli già presenti nell'app.</p></div>
     <h3>Cestino (${cestino.length})</h3>
     ${cestino.map(r => `<article class="scheda"><h3>${esc(r.titolo || r.nome || r.tipo || r.id)}</h3>
       <p class="muted">${esc(r.sezione)} · eliminato ${esc(r.eliminatoIl || '')} da ${esc(r.eliminatoDa || '')}</p>
@@ -1347,6 +1349,53 @@ async function vistaDati() {
     scaricaBlob(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }),
       `backup-noe-rieti-${oggi()}.json`);
   };
+  const btnImporta = $('#importa');
+  if (btnImporta) {
+    const inputFile = $('#file-backup');
+    btnImporta.onclick = () => inputFile.click();
+    inputFile.onchange = async () => {
+      const file = inputFile.files[0];
+      inputFile.value = '';
+      if (!file) return;
+      const esito = $('#esito-backup');
+      try {
+        if (file.size > 20 * 1024 * 1024) throw new Error('File troppo grande (massimo 20 MB).');
+        const backup = JSON.parse(await file.text());
+        if (!backup || typeof backup !== 'object' || Array.isArray(backup)) throw new Error('File backup non valido.');
+        const valide = sezioni.filter(s => Array.isArray(backup[s]));
+        const ignorate = Object.keys(backup).filter(s => !sezioni.includes(s));
+        if (!valide.length) throw new Error('Nel file non ci sono sezioni riconosciute dell\'app.');
+        const totale = valide.reduce((n, s) => n + backup[s].length, 0);
+        const dettaglio = valide.map(s => `${s}: ${backup[s].length}`).join('\n');
+        if (!confirm(`Ricaricare questo backup?\n\n${dettaglio}\n\nTotale: ${totale} record.\nI record già presenti verranno aggiornati, quelli nuovi aggiunti. Nessun record verrà cancellato.`)) return;
+        if (DEMO) return avvisoDemo();
+        btnImporta.disabled = true;
+        let scritti = 0;
+        for (const s of valide) {
+          for (const record of backup[s]) {
+            if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+            const { id, ...dati } = record;
+            const payload = { ...dati, aggiornatoIl: new Date().toISOString(), aggiornatoDa: profilo?.nome || '' };
+            if (typeof id === 'string' && id && !id.includes('/')) {
+              await fs.setDoc(fs.doc(db, COLLEZIONI[s], id), payload, { merge: true });
+            } else {
+              await fs.addDoc(fs.collection(db, COLLEZIONI[s]), payload);
+            }
+            scritti++;
+            esito.innerHTML = `<p class="muted">Ricarica in corso: ${scritti} di ${totale} record…</p>`;
+          }
+          cache.delete(s);
+        }
+        esito.innerHTML = `<p><strong>Backup ricaricato: ${scritti} record.</strong>${ignorate.length ? ` Sezioni ignorate: ${esc(ignorate.join(', '))}.` : ''}</p>`;
+        alert(`Backup ricaricato correttamente: ${scritti} record.`);
+        vai('dati');
+      } catch (err) {
+        esito.innerHTML = `<p class="errore">Ricarica non riuscita: ${esc(err.message || err)}</p>`;
+      } finally {
+        btnImporta.disabled = false;
+      }
+    };
+  }
   document.querySelectorAll('[data-ripristina]').forEach(b => b.onclick = async () => {
     const [s, id] = b.dataset.ripristina.split('|');
     await fs.updateDoc(fs.doc(db, COLLEZIONI[s], id), { eliminato: false });
