@@ -1192,13 +1192,12 @@ async function vistaReport() {
     <article class="scheda"><h3>${esc(r.titolo || r.periodo)}</h3>
       <p class="muted">Periodo ${esc(r.periodo || '')} · ${esc(r.dataCaricamento || '')}</p>
       <div class="azioni">
+        <button class="btn secondario piccolo" data-vedi="${r.id}">Vedi PDF</button>
         <button class="btn piccolo" data-scarica="${r.id}">Scarica PDF</button>
         ${isCreatore() ? `<button class="btn pericolo piccolo" data-elimina="${r.id}">Elimina</button>` : ''}
       </div></article>`).join('') : '<p class="muted">Nessun report archiviato.</p>';
-  document.querySelectorAll('[data-scarica]').forEach(b => b.onclick = async () => {
-    const r = report.find(x => x.id === b.dataset.scarica);
+  const pdfReportBlob = async r => {
     if (r.fileUrl?.startsWith('data:application/pdf')) {
-      // Timbra anche i report archiviati con la filigrana, senza modificare l'originale
       try {
         const { PDFDocument, rgb, StandardFonts } = await import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm');
         const pdf = await PDFDocument.load(r.fileUrl.split(',')[1], { ignoreEncryption: true });
@@ -1211,9 +1210,32 @@ async function vistaReport() {
           const intestazione = `N.O.E. Rieti 210 · Sede legale: ${SEDE_LEGALE_NOE} · C.F. ${CF_NOE}`;
           pagina.drawText(intestazione, { x: (width - font.widthOfTextAtSize(intestazione, 8)) / 2, y: 24, size: 8, font, color: rgb(0.25, 0.32, 0.45) });
         }
-        scaricaBlob(new Blob([await pdf.save()], { type: 'application/pdf' }), r.fileName || `report-${r.periodo}.pdf`);
-      } catch { scaricaBase64(r.fileUrl, r.fileName || 'report.pdf'); }
-    } else if (r.fileUrl) scaricaBase64(r.fileUrl, r.fileName || 'report.pdf');
+        return new Blob([await pdf.save()], { type: 'application/pdf' });
+      } catch {
+        const bin = atob(r.fileUrl.split(',')[1]); const arr = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
+        return new Blob([arr], { type: 'application/pdf' });
+      }
+    }
+    return null;
+  };
+  document.querySelectorAll('[data-vedi]').forEach(b => b.onclick = async () => {
+    const r = report.find(x => x.id === b.dataset.vedi);
+    const finestra = window.open('', '_blank');
+    const blob = await pdfReportBlob(r);
+    if (blob) {
+      const url = URL.createObjectURL(blob);
+      if (finestra) finestra.location = url; else location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } else if (r.fileUrl) {
+      if (finestra) finestra.location = r.fileUrl; else location.href = r.fileUrl;
+    } else if (finestra) finestra.close();
+  });
+  document.querySelectorAll('[data-scarica]').forEach(b => b.onclick = async () => {
+    const r = report.find(x => x.id === b.dataset.scarica);
+    const blob = await pdfReportBlob(r);
+    if (blob) scaricaBlob(blob, r.fileName || `report-${r.periodo}.pdf`);
+    else if (r.fileUrl) scaricaBase64(r.fileUrl, r.fileName || 'report.pdf');
   });
   document.querySelectorAll('[data-elimina]').forEach(b => b.onclick = async () => {
     const r = report.find(x => x.id === b.dataset.elimina);
