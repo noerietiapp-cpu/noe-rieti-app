@@ -1,0 +1,135 @@
+rules_version = '2';
+// N.O.E. Rieti 210 — regole per ruolo con Firebase Auth.
+// Profilo in users/{uid}: { nome, email, ruolo, approvato }
+// Manager = tutti tranne VOLONTARIO · Super admin = RESP. APP, RESP. AIB
+// Creatore App = RESP. APP. Le password non stanno mai in Firestore.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function firmato() { return request.auth != null; }
+    function profilo() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function approvato() { return firmato() && profilo().approvato == true; }
+    function ruolo() { return approvato() ? profilo().ruolo : ''; }
+    function manager() { return approvato() && ruolo() != 'VOLONTARIO'; }
+    function superAdmin() { return ruolo() in ['RESP. APP', 'RESP. AIB']; }
+    function creatore() { return ruolo() == 'RESP. APP'; }
+
+    // Profili di accesso: ognuno legge il proprio, il Creatore li gestisce.
+    match /users/{uid} {
+      allow read: if firmato() && (request.auth.uid == uid || creatore());
+      allow create, update, delete: if creatore();
+    }
+    // Registrazioni in attesa: create dal richiedente, gestite dal Creatore.
+    match /registrazioniInAttesa/{uid} {
+      allow create: if firmato() && request.auth.uid == uid;
+      allow read, update, delete: if creatore() || manager();
+    }
+    // Bacheca: leggono tutti gli approvati, pubblicano i Manager,
+    // eliminano (cestino) i Super admin. Segnare come letto: tutti.
+    match /bacheca/{id} {
+      allow read: if approvato();
+      allow create: if manager();
+      allow update: if manager() || (approvato() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lettiDa','aggiornatoIl','aggiornatoDa']));
+      allow delete: if superAdmin();
+    }
+    // Volontari: leggono gli approvati, modificano i Manager.
+    match /volontari/{id} {
+      allow read: if approvato();
+      allow create, update, delete: if manager();
+    }
+    // Turni: tutti aprono e chiudono, elimina il Super admin.
+    match /turni/{id} {
+      allow read, create, update: if approvato();
+      allow delete: if superAdmin();
+    }
+    // Disponibilità: ognuno aggiunge la propria.
+    match /disponibilita/{id} {
+      allow read, create: if approvato();
+      allow update, delete: if superAdmin() ||
+        (approvato() && resource.data.email == request.auth.token.email);
+    }
+    // Storico: leggono tutti, modificano i Manager.
+    match /storico/{id} {
+      allow read: if approvato();
+      allow create: if approvato(); // chiusura servizio
+      allow update, delete: if manager();
+    }
+    // Mezzi: aggiunge il Manager, modifica/elimina il Super admin.
+    match /mezzi/{id} {
+      allow read: if approvato();
+      allow create: if manager();
+      allow update, delete: if superAdmin();
+    }
+    // Rifornimenti: tutti aggiungono, elimina il Super admin.
+    match /rifornimenti/{id} {
+      allow read, create: if approvato();
+      allow update, delete: if superAdmin();
+    }
+    // Punti GPS: gestiscono i Manager.
+    match /gps/{id} {
+      allow read: if approvato();
+      allow create, update, delete: if manager();
+    }
+    // Rubrica Emergenza: leggono tutti, gestiscono i Manager.
+    match /rubrica/{id} {
+      allow read: if approvato();
+      allow create, update, delete: if manager();
+    }
+    // Documentazione: scaricano tutti, caricano solo i Manager (vertici).
+    match /documentazione/{id} {
+      allow read: if approvato();
+      allow create, update, delete: if manager();
+    }
+    // Documenti riservati al Responsabile App (manuale di consegne):
+    // legge e gestisce solo il Creatore App.
+    match /documentiRespApp/{id} {
+      allow read, create, update, delete: if creatore();
+    }
+    // Report archiviati: visualizzano i Manager, crea/carica/elimina il Creatore.
+    match /archivio/{id} {
+      allow read: if manager();
+      allow create, update, delete: if creatore();
+    }
+    // Feedback mensile obbligatorio: ognuno invia e rilegge solo il
+    // proprio (per il controllo del blocco), il Creatore legge tutti.
+    match /feedback/{id} {
+      allow create: if approvato() &&
+        request.resource.data.email == request.auth.token.email;
+      allow read, update: if creatore() ||
+        (approvato() && resource.data.email == request.auth.token.email);
+      allow delete: if creatore();
+    }
+
+    // Registro aperture app: chiunque può registrare una sola apertura
+    // con campi limitati; legge e cancella solo il Creatore App.
+    // Le aperture da registrato devono corrispondere all'account loggato.
+    match /accessiApp/{id} {
+      allow create: if
+        request.resource.data.keys().hasOnly(['quando','tipo','nome','email','ruolo','uid','dispositivo']) &&
+        request.resource.data.quando is string && request.resource.data.quando.size() < 40 &&
+        request.resource.data.nome is string && request.resource.data.nome.size() < 120 &&
+        request.resource.data.email is string && request.resource.data.email.size() < 160 &&
+        request.resource.data.ruolo is string && request.resource.data.ruolo.size() < 40 &&
+        request.resource.data.uid is string && request.resource.data.uid.size() < 80 &&
+        request.resource.data.dispositivo in ['cellulare', 'computer'] &&
+        (
+          (request.resource.data.tipo == 'anonimo' && request.auth == null &&
+            request.resource.data.nome == '' && request.resource.data.email == '' &&
+            request.resource.data.uid == '') ||
+          (request.resource.data.tipo in ['registrato', 'in-attesa'] && firmato() &&
+            request.resource.data.uid == request.auth.uid &&
+            request.resource.data.email == request.auth.token.email)
+        );
+      allow read, delete: if creatore();
+      allow update: if false;
+    }
+
+    // Tutto il resto: negato.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

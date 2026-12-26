@@ -142,6 +142,25 @@ const DATI_DEMO = {
   documentazione: [], report: [], feedback: []
 };
 
+// Registro aperture app (visibile solo al Creatore App in Dati e backup).
+// Una registrazione per sessione: anonima se non loggato, con nome se registrato.
+function registraApertura(tipo) {
+  if (DEMO || !db) return;
+  try {
+    const chiave = 'apertura-' + tipo + '-' + (utente?.uid || 'anonimo');
+    if (sessionStorage.getItem(chiave)) return;
+    sessionStorage.setItem(chiave, '1');
+  } catch {}
+  fs.addDoc(fs.collection(db, 'accessiApp'), {
+    quando: new Date().toISOString(),
+    tipo,
+    nome: tipo === 'anonimo' ? '' : (profilo?.nome || ''),
+    email: tipo === 'anonimo' ? '' : (utente?.email || ''),
+    ruolo: tipo === 'registrato' ? (profilo?.ruolo || '') : '',
+    uid: tipo === 'anonimo' ? '' : (utente?.uid || ''),
+    dispositivo: /Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'cellulare' : 'computer'
+  }).catch(() => {});
+}
 // ---------- avvio ----------
 async function avvia() {
   if ('serviceWorker' in navigator) {
@@ -176,7 +195,7 @@ async function avvia() {
   auth = fbAuth.getAuth(app);
   db = fs.getFirestore(app);
   fbAuth.onAuthStateChanged(auth, async user => {
-    if (!user) { utente = null; profilo = null; return mostraLogin(); }
+    if (!user) { utente = null; profilo = null; registraApertura('anonimo'); return mostraLogin(); }
     utente = { uid: user.uid, email: user.email };
     try {
       const snap = await Promise.race([fs.getDoc(fs.doc(db, 'users', user.uid)), new Promise((_, reject) => setTimeout(() => reject(new Error('timeout-profilo')), 15000))]);
@@ -188,7 +207,7 @@ async function avvia() {
         <p><button class="btn" onclick="location.reload()">Riprova</button></p></div>`;
       return;
     }
-    if (!profilo?.approvato) return mostraInAttesa();
+    if (!profilo?.approvato) { registraApertura('in-attesa'); return mostraInAttesa(); }
     try {
       const volSnap = await Promise.race([
         fs.getDocs(fs.query(fs.collection(db, 'volontari'), fs.where('email', '==', user.email), fs.limit(1))),
@@ -198,6 +217,7 @@ async function avvia() {
     } catch {}
     await Promise.race([controllaFeedback(), new Promise(resolve => setTimeout(resolve, 8000))]).catch(() => {});
     if (feedbackBloccante) sezione = 'feedback';
+    registraApertura('registrato');
     mostraApp();
   });
 }
@@ -1364,8 +1384,9 @@ async function vistaDati() {
       <tr><td><strong>Totale</strong></td><td><strong>${Object.values(conteggi).reduce((a,b)=>a+b,0)}</strong></td></tr>
     </table>
     <div class="azioni"><button class="btn" id="esporta">Scarica backup JSON</button>
-    ${isCreatore() ? '<button class="btn secondario" id="importa">Ricarica backup JSON</button><input type="file" id="file-backup" accept=".json,application/json" hidden>' : ''}</div>
+    ${isCreatore() ? '<button class="btn secondario" id="importa">Ricarica backup JSON</button><input type="file" id="file-backup" accept=".json,application/json" hidden><button class="btn secondario" id="chi-apre">Chi apre l\'app</button>' : ''}</div>
     <div id="esito-backup"></div>
+    <div id="pannello-accessi"></div>
     <p class="muted">Il backup contiene dati personali: conservalo in un luogo sicuro, non condividerlo. La ricarica aggiunge o aggiorna i record del file, senza cancellare quelli già presenti nell'app.</p></div>
     <h3>Cestino (${cestino.length})</h3>
     ${isCreatore() && cestino.length ? '<div class="azioni"><button class="btn pericolo" id="svuota-cestino">Svuota cestino</button></div>' : ''}
@@ -1428,6 +1449,37 @@ async function vistaDati() {
       }
     };
   }
+  const btnChiApre = $('#chi-apre');
+  if (btnChiApre) btnChiApre.onclick = async () => {
+    const pannello = $('#pannello-accessi');
+    pannello.innerHTML = '<p class="muted">Caricamento aperture…</p>';
+    try {
+      const snap = await fs.getDocs(fs.query(fs.collection(db, 'accessiApp'), fs.orderBy('quando', 'desc'), fs.limit(1000)));
+      const accessi = snap.docs.map(d => d.data());
+      const anonimi = accessi.filter(a => a.tipo === 'anonimo');
+      const registrati = accessi.filter(a => a.tipo === 'registrato');
+      const inAttesa = accessi.filter(a => a.tipo === 'in-attesa');
+      const perPersona = new Map();
+      for (const a of registrati) {
+        const chiave = a.email || a.nome || a.uid;
+        const cur = perPersona.get(chiave) || { nome: a.nome || a.email, ruolo: a.ruolo, volte: 0, ultimo: a.quando };
+        cur.volte++; if (a.quando > cur.ultimo) cur.ultimo = a.quando;
+        perPersona.set(chiave, cur);
+      }
+      const persone = [...perPersona.values()].sort((a, b) => b.ultimo.localeCompare(a.ultimo));
+      const fmtData = iso => { try { return new Date(iso).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
+      pannello.innerHTML = `<h3>Chi apre l'app</h3>
+        <p>Aperture totali registrate: <strong>${accessi.length}</strong> ·
+        da iscritti: <strong>${registrati.length}</strong> (${persone.length} persone) ·
+        in attesa di approvazione: <strong>${inAttesa.length}</strong> ·
+        senza accesso (non iscritti o non loggati): <strong>${anonimi.length}</strong></p>
+        <p class="muted">Chi apre senza fare l'accesso resta anonimo: si conta l'apertura ma non si sa chi è. Il conteggio parte da quando questa funzione è stata aggiunta.</p>
+        ${persone.length ? `<h4>Iscritti che hanno aperto l'app</h4>${persone.map(x => `<article class="scheda"><h3>${esc(x.nome)}</h3><p class="muted">${esc(x.ruolo || '')} · ${x.volte} aperture · ultimo accesso ${esc(fmtData(x.ultimo))}</p></article>`).join('')}` : "<p class=\"muted\">Nessun iscritto ha ancora aperto l'app da quando il conteggio è attivo.</p>"}
+        ${accessi.length ? `<h4>Ultime aperture</h4>${accessi.slice(0, 50).map(a => `<p class="muted">${esc(fmtData(a.quando))} · ${a.tipo === 'registrato' ? esc(a.nome || a.email) + ' (' + esc(a.ruolo || '') + ')' : a.tipo === 'in-attesa' ? 'in attesa di approvazione' : 'senza accesso'} · ${esc(a.dispositivo || '')}</p>`).join('')}` : ''}`;
+    } catch (err) {
+      pannello.innerHTML = `<p class="errore">Non riesco a leggere le aperture: ${esc(err.message || err)}</p>`;
+    }
+  };
   document.querySelectorAll('[data-ripristina]').forEach(b => b.onclick = async () => {
     const [s, id] = b.dataset.ripristina.split('|');
     await fs.updateDoc(fs.doc(db, COLLEZIONI[s], id), { eliminato: false });
