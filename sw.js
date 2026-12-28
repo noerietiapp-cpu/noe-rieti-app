@@ -9,3 +9,5 @@ self.addEventListener('activate', e => {
     clients.forEach(c => c.navigate(c.url));
   })());
 });
+
+// Versione anti-cache 54 (sezione Meteo): forza pulizia cache sui dispositivi.
