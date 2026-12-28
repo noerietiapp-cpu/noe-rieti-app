@@ -209,3 +209,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aggiungiVoceMenu);
   else aggiungiVoceMenu(); setInterval(aggiungiVoceMenu, 2000);
 })();
+/* Meteo anche nella lista Altro su cellulare */
+(function(){function altro(){var btns=Array.prototype.slice.call(document.querySelectorAll('main button')).filter(function(b){return !b.closest('nav')&&!b.classList.contains('meteo-altro');});var rub=btns.filter(function(b){return /rubrica emergenza/i.test(b.textContent);})[0];if(!rub)return;var lista=rub.parentElement;if(!lista||lista.querySelector('.meteo-altro'))return;var voce=rub.cloneNode(true);voce.removeAttribute('id');voce.classList.add('meteo-altro');voce.innerHTML='🌦️ Meteo Provincia di Rieti';voce.addEventListener('click',function(ev){ev.preventDefault();var m=document.querySelector('.meteo-nav');if(m)m.click();});lista.insertBefore(voce,rub);}setInterval(altro,1500);altro();})();
