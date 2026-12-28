@@ -183,8 +183,8 @@
   function aggiungiVoceMenu() {
     if (document.querySelector('.meteo-nav')) return;
     var pulsanti = Array.prototype.slice.call(document.querySelectorAll('nav button, aside button, .menu button, [class*=sidebar] button, [class*=navigazione] button'));
-    var riferimento = pulsanti.filter(function (p) { return /rubrica/i.test(p.textContent); })[0] ||
-      pulsanti.filter(function (p) { return /panoramica/i.test(p.textContent); })[0];
+    var riferimento = pulsanti.filter(function (p) { return /inizio/i.test(p.textContent); })[0] ||
+      pulsanti.filter(function (p) { return /rubrica/i.test(p.textContent); })[0] || pulsanti[0];
     if (!riferimento) return;
     var voce = riferimento.cloneNode(true);
     voce.removeAttribute('id');
@@ -207,5 +207,5 @@
 
   new MutationObserver(aggiungiVoceMenu).observe(document.documentElement, { childList: true, subtree: true });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aggiungiVoceMenu);
-  else aggiungiVoceMenu();
+  else aggiungiVoceMenu(); setInterval(aggiungiVoceMenu, 2000);
 })();
