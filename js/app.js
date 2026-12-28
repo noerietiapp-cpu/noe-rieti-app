@@ -49,14 +49,14 @@ function fmtOre(h) {
   const ore = Math.floor(h), min = Math.round((h - ore) * 60);
   return min ? `${ore} h ${String(min).padStart(2,'0')} min` : `${ore} h`;
 }
-function orePerVolontario(servizi) {
+const normNome = n => String(n || '').trim().toLowerCase().replace(/\s+/g, ' '); function oreParziali(testo) { const m = String(testo || '').match(/(\d+(?:[.,]\d+)?)\s*(?:h|ore?)\b(?:\s*(\d+)\s*min)?/i); return m ? parseFloat(m[1].replace(',', '.')) + (m[2] ? +m[2] / 60 : 0) : null; } function operatoriDaTesto(testo) { const out = []; const re = /([^,()]+?)\s*\(((?:[^()]|\([^()]*\))*)\)/g; let m; while ((m = re.exec(String(testo || '')))) { const nome = m[1].trim(); if (!nome) continue; const ore = oreParziali(m[2]); out.push({ nome, ruolo: m[2].split(',')[0].trim(), ...(ore !== null ? { oreOperatore: ore } : {}) }); } if (out.length) return out; return String(testo || '').split(',').map(x => x.trim()).filter(Boolean).map(nome => ({ nome })); } function operatoriServizio(s) { const map = new Map(); for (const op of parseDettaglio(s.operatoriDettaglio)) { if (!op?.nome) continue; const ore = Number(op.oreOperatore ?? op.ore); map.set(normNome(op.nome), { ...op, ...(Number.isFinite(ore) && ore > 0 ? { oreOperatore: ore } : {}) }); } for (const op of operatoriDaTesto(s.operatori)) { const k = normNome(op.nome); const prev = map.get(k); map.set(k, prev ? { ...prev, ...op, oreOperatore: op.oreOperatore ?? prev.oreOperatore } : op); } return [...map.values()]; } function orePerVolontario(servizi) {
   const tot = new Map();
   for (const s of servizi) {
     const d = durataOre(s.oraInizio, s.oraFine);
     if (d === null) continue;
-    for (const op of parseDettaglio(s.operatoriDettaglio)) {
-      const cur = tot.get(op.nome) || { nome: op.nome, servizi: 0, ore: 0 };
-      cur.servizi++; cur.ore += d; tot.set(op.nome, cur);
+    for (const op of operatoriServizio(s)) {
+      const k = normNome(op.nome); const cur = tot.get(k) || { nome: op.nome, servizi: 0, ore: 0 };
+      cur.servizi++; cur.ore += op.oreOperatore ?? d; tot.set(k, cur);
     }
   }
   return [...tot.values()].sort((a, b) => b.ore - a.ore);
@@ -706,7 +706,7 @@ function moduloGenerico(nome, cfg, record) {
       }
     }
     if (nome === 'storico') {
-      dati.kmPercorsi = (dati.kmFinali !== '' && dati.kmIniziali !== '') ? dati.kmFinali - dati.kmIniziali : '';
+      dati.kmPercorsi = (dati.kmFinali !== '' && dati.kmIniziali !== '') ? dati.kmFinali - dati.kmIniziali : ''; const prevOp = new Map(parseDettaglio(record?.operatoriDettaglio).map(o => [normNome(o.nome), o])); dati.operatoriDettaglio = JSON.stringify(operatoriDaTesto(dati.operatori).map(o => { const p = { ...prevOp.get(normNome(o.nome)) }; if (o.oreOperatore === undefined) delete p.oreOperatore; return { ...p, ...o }; }));
       if (dati.kmPercorsi !== '' && dati.kmPercorsi < 0) return alert('Km finali minori dei km iniziali: controlla i valori.');
     }
     if (nome === 'rifornimenti' && dati.litri <= 0 && dati.importo > 0)
@@ -730,14 +730,14 @@ function medaglieHtml(v) {
 }
 async function vistaVolontari() {
   const [volontari, storico] = await Promise.all([leggiSezione('volontari'), leggiSezione('storico')]);
-  const ore = new Map(orePerVolontario(storico).map(v => [v.nome, v]));
+  const ore = new Map(orePerVolontario(storico).map(v => [normNome(v.nome), v]));
   $('#contenuto').innerHTML = `<h2>Volontari</h2>
     <input class="ricerca" id="cerca" type="search" placeholder="Cerca volontario…"><div id="lista"></div>`;
   const disegna = filtro => {
     $('#lista').innerHTML = volontari
       .filter(v => v.nome.toLowerCase().includes(filtro.toLowerCase()))
       .map(v => {
-        const o = ore.get(v.nome) || { servizi: 0, ore: 0 };
+        const o = ore.get(normNome(v.nome)) || { servizi: 0, ore: 0 };
         const sensibili = isManager();
         return `<article class="scheda">
           <div class="volontario-top">
