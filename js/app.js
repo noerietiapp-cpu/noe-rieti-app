@@ -755,14 +755,7 @@ async function vistaVolontari() {
             <button class="btn secondario piccolo" data-modifica-volontario="${v.id}">Modifica scheda</button></div>` : ''}
         </article>`;
       }).join('') || '<p class="muted">Nessun volontario.</p>';
-    document.querySelectorAll('[data-ruolo]').forEach(b => b.onclick = async () => {
-      const v = volontari.find(x => x.id === b.dataset.ruolo);
-      const nuovo = prompt(`Ruolo per ${v.nome}:\n` + RUOLI.join('\n'), v.ruolo);
-      if (nuovo && RUOLI.includes(nuovo.toUpperCase())) {
-        await salvaRecord('volontari', { ...v, ruolo: nuovo.toUpperCase() }, v.id);
-        delete v.id; vai('volontari');
-      }
-    });
+    document.querySelectorAll('[data-ruolo]').forEach(b => b.onclick = () => {   const v = volontari.find(x => x.id === b.dataset.ruolo);   if (!v) return;   const modale = apriModale(`Ruolo di ${v.nome}`, `     <form id="form-ruolo">       <label>Nuovo ruolo<select name="ruolo">${RUOLI.map(r => `<option value="${r}"${r === v.ruolo ? ' selected' : ''}>${r}</option>`).join('')}</select></label>       <p class="muted">Il salvataggio aggiorna la scheda volontario e l'utente registrato collegato, da cui derivano i permessi.</p>       <button class="btn" type="submit">Salva ruolo</button>     </form>`);   modale.querySelector('#form-ruolo').onsubmit = async e => {     e.preventDefault();     const ruolo = new FormData(e.target).get('ruolo');     try {       await salvaRecord('volontari', { ...v, ruolo }, v.id);       const utenti = await leggiSezione('users', true);       const email = (v.email || '').trim().toLowerCase();       const utente = utenti.find(u => email && (u.email || '').trim().toLowerCase() === email)         || utenti.find(u => (u.nome || '').trim().toLowerCase() === (v.nome || '').trim().toLowerCase());       if (!utente) throw new Error('scheda volontario aggiornata, ma nessun utente registrato collegato per email o nome: permessi non aggiornati');       await salvaRecord('users', { ...utente, ruolo }, utente.id);       cache.delete('volontari');       modale.close();       vai('volontari');       alert(`Ruolo di ${v.nome} salvato: ${ruolo}. Permessi aggiornati.`);     } catch (err) {       cache.delete('volontari');       alert('Errore salvataggio ruolo: ' + (err.message || err));     }   }; });
     document.querySelectorAll('[data-modifica-volontario]').forEach(b => b.onclick = () => {
       const v = volontari.find(x => x.id === b.dataset.modificaVolontario);
       const suoi = Array.isArray(v.corsi) ? v.corsi : [];
