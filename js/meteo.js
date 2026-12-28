@@ -181,8 +181,8 @@
   }
 
   function aggiungiVoceMenu() {
-    if (document.querySelector('.meteo-nav')) return;
-    var pulsanti = Array.prototype.slice.call(document.querySelectorAll('nav button, aside button, .menu button, [class*=sidebar] button, [class*=navigazione] button'));
+    if (Array.prototype.some.call(document.querySelectorAll('.meteo-nav'), function (n) { return n.offsetParent !== null; })) return;
+    var pulsanti = Array.prototype.slice.call(document.querySelectorAll('nav button, aside button, .menu button, [class*=sidebar] button, [class*=navigazione] button')).filter(function (p) { return p.offsetParent !== null; });
     var riferimento = pulsanti.filter(function (p) { return /inizio/i.test(p.textContent); })[0] ||
       pulsanti.filter(function (p) { return /rubrica/i.test(p.textContent); })[0] || pulsanti[0];
     if (!riferimento) return;
