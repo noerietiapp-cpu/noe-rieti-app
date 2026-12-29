@@ -58,10 +58,16 @@ service cloud.firestore {
       allow update, delete: if manager();
     }
     // Mezzi: aggiunge il Manager, modifica/elimina il Super admin.
+    // Alla chiusura servizio ogni approvato aggiorna solo i km, senza diminuirli.
     match /mezzi/{id} {
       allow read: if approvato();
       allow create: if manager();
-      allow update, delete: if superAdmin();
+      allow update: if superAdmin() || (approvato() &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['km','aggiornatoIl','aggiornatoDa']) &&
+        request.resource.data.km is number &&
+        request.resource.data.km >= resource.data.km);
+      allow delete: if superAdmin();
     }
     // Rifornimenti: tutti aggiungono, elimina il Super admin.
     match /rifornimenti/{id} {

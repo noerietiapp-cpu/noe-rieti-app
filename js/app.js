@@ -890,6 +890,17 @@ async function moduloApriServizio() {
     modale.remove(); vai('turni');
   };
 }
+async function aggiornaKmMezzoDaChiusura(mezzoTesto, kmFinali) {
+  if (kmFinali === '' || kmFinali == null || !mezzoTesto || /nessun mezzo/i.test(mezzoTesto)) return;
+  const mezzi = await leggiSezione('mezzi', true);
+  const testo = String(mezzoTesto).toLowerCase();
+  const mezzo = mezzi.find(m => (m.targa && testo.includes(String(m.targa).toLowerCase())) ||
+    (m.nome && testo.includes(String(m.nome).toLowerCase())));
+  if (!mezzo || Number(kmFinali) < Number(mezzo.km || 0)) return;
+  await fs.updateDoc(fs.doc(db, 'mezzi', mezzo.id),
+    { km: Number(kmFinali), aggiornatoIl: new Date().toISOString(), aggiornatoDa: profilo?.nome || '' });
+  cache.delete('mezzi');
+}
 function moduloChiudiServizio(t) {
   const modale = apriModale('Chiudi servizio', `
   <form id="form-chiudi">
@@ -914,6 +925,7 @@ function moduloChiudiServizio(t) {
     const { id, ...dati } = t;
     await salvaRecord('storico', { ...dati, oraFine: f.get('oraFine'), dataFine: oggi(),
       kmFinali, kmPercorsi, noteChiusura: f.get('noteChiusura'), stato: 'Chiuso' });
+    await aggiornaKmMezzoDaChiusura(t.mezzo, kmFinali);
     await eliminaRecord('turni', id);
     modale.remove(); vai('storico');
   };
