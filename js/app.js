@@ -1498,11 +1498,11 @@ async function vistaDati() {
       pannello.innerHTML = `<h3>Chi apre l'app</h3>
         <p>Aperture totali registrate: <strong>${accessi.length}</strong> ·
         da iscritti: <strong>${registrati.length}</strong> (${persone.length} persone) ·
-        in attesa di approvazione: <strong>${inAttesa.length}</strong> ·
+        aperture da utenti allora in attesa: <strong>${inAttesa.length}</strong> ·
         senza accesso (non iscritti o non loggati): <strong>${anonimi.length}</strong></p>
         <p class="muted">Chi apre senza fare l'accesso resta anonimo: si conta l'apertura ma non si sa chi è. Il conteggio parte da quando questa funzione è stata aggiunta.</p>
         ${persone.length ? `<h4>Iscritti che hanno aperto l'app</h4>${persone.map(x => `<article class="scheda"><h3>${esc(x.nome)}</h3><p class="muted">${esc(x.ruolo || '')} · ${x.volte} aperture · ultimo accesso ${esc(fmtData(x.ultimo))}</p></article>`).join('')}` : "<p class=\"muted\">Nessun iscritto ha ancora aperto l'app da quando il conteggio è attivo.</p>"}
-        ${accessi.length ? `<h4>Ultime aperture</h4>${accessi.slice(0, 50).map(a => `<p class="muted">${esc(fmtData(a.quando))} · ${a.tipo === 'registrato' ? esc(a.nome || a.email) + ' (' + esc(a.ruolo || '') + ')' : a.tipo === 'in-attesa' ? 'in attesa di approvazione' : 'senza accesso'} · ${esc(a.dispositivo || '')}</p>`).join('')}` : ''}`;
+        ${accessi.length ? `<h4>Ultime aperture</h4>${accessi.slice(0, 50).map(a => `<p class="muted">${esc(fmtData(a.quando))} · ${a.tipo === 'registrato' ? esc(a.nome || a.email) + ' (' + esc(a.ruolo || '') + ')' : a.tipo === 'in-attesa' ? 'apertura da utente allora in attesa' : 'senza accesso'} · ${esc(a.dispositivo || '')}</p>`).join('')}` : ''}`;
     } catch (err) {
       pannello.innerHTML = `<p class="errore">Non riesco a leggere le aperture: ${esc(err.message || err)}</p>`;
     }
