@@ -329,7 +329,7 @@ async function avvia() {
         <p><button class="btn" onclick="location.reload()">Riprova</button></p></div>`;
       return;
     }
-    if (!profilo?.approvato) { registraApertura('in-attesa'); return mostraInAttesa(); }
+    if (!profilo?.approvato) { registraApertura('in-attesa'); return mostraInAttesa(); } sincronizzaLoginCodici();
     try {
       const volSnap = await Promise.race([
         fs.getDocs(fs.query(fs.collection(db, 'volontari'), fs.where('email', '==', user.email), fs.limit(1))),
@@ -368,12 +368,12 @@ function mostraInAttesa() {
     <p><button class="btn secondario" id="esci">Esci</button></p></div>`;
   $('#esci').onclick = () => fbAuth.signOut(auth);
 }
-function mostraLogin(messaggio = '') {
-  const daQr = new URLSearchParams(location.search).has('statistiche');
+let sincronizzazioneLoginCodiciInCorso = false; async function sincronizzaLoginCodici() { if (sincronizzazioneLoginCodiciInCorso || !utente || !profilo?.approvato || !isManager()) return; sincronizzazioneLoginCodiciInCorso = true; try { const snap = await fs.getDocs(fs.collection(db, 'volontari')); const validi = new Map(); const daRimuovere = new Set(); snap.forEach(d => { const v = { ...d.data(), id: d.id }; const email = String(v.email || '').trim().toLowerCase(); const codice = codiceTesserino(v); if (v.eliminato || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) daRimuovere.add(codice); else validi.set(codice, email); }); let batch = fs.writeBatch(db); let operazioni = 0; const inviaBatch = async () => { if (!operazioni) return; await batch.commit(); batch = fs.writeBatch(db); operazioni = 0; }; for (const [codice, email] of validi) { batch.set(fs.doc(db, 'loginCodici', codice), { email, aggiornatoIl: fs.serverTimestamp() }); if (++operazioni >= 400) await inviaBatch(); } for (const codice of daRimuovere) { if (validi.has(codice)) continue; batch.delete(fs.doc(db, 'loginCodici', codice)); if (++operazioni >= 400) await inviaBatch(); } await inviaBatch(); } catch (e) { console.warn('Sincronizzazione loginCodici non riuscita', e?.code || ''); } finally { sincronizzazioneLoginCodiciInCorso = false; } } function mostraLogin(messaggio = '') {
+  const daQr = new URLSearchParams(location.search).has('statistiche'); let modoLogin = new URLSearchParams(location.search).get('login') === 'codice' ? 'codice' : 'email';
   appEl.innerHTML = intestazioneLogin() + `
     ${daQr ? `<div class="avviso">Accedi con il tuo account N.O.E. per scaricare le statistiche del volontario.</div>` : ''}
     ${messaggio ? `<div class="ok">${esc(messaggio)}</div>` : ''}
-    <form id="form-login">
+    <form id="form-login"><div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn" style="flex:1" type="button" id="modo-email">Email</button><button class="btn secondario" style="flex:1" type="button" id="modo-codice">Codice tesserino</button></div><label id="campo-codice" style="display:none">Codice tesserino <input type="text" name="codice" inputmode="numeric" autocomplete="off" placeholder="13 cifre, inizia con 210"></label>
       <label>Email <input type="email" name="email" required autocomplete="username"></label>
       <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
       <div class="errore" id="errore" hidden></div>
@@ -381,10 +381,10 @@ function mostraLogin(messaggio = '') {
       <button class="btn secondario" type="button" id="vai-registrazione">Registrati</button>
       <button class="btn secondario" type="button" id="password-dimenticata">Password dimenticata</button>
     </form></div>`;
-  $('#form-login').onsubmit = async e => {
+  const impostaModoLogin = modo => { modoLogin = modo; const inputEmail = $('#form-login input[name="email"]'); const inputCodice = $('#form-login input[name="codice"]'); inputEmail.closest('label').style.display = modo === 'email' ? '' : 'none'; inputCodice.closest('label').style.display = modo === 'codice' ? '' : 'none'; inputEmail.required = modo === 'email'; inputCodice.required = modo === 'codice'; $('#modo-email').classList.toggle('secondario', modo !== 'email'); $('#modo-codice').classList.toggle('secondario', modo !== 'codice'); $('#modo-email').setAttribute('aria-pressed', String(modo === 'email')); $('#modo-codice').setAttribute('aria-pressed', String(modo === 'codice')); $('#password-dimenticata').style.display = modo === 'email' ? '' : 'none'; $('#errore').hidden = true; }; $('#modo-email').onclick = () => impostaModoLogin('email'); $('#modo-codice').onclick = () => impostaModoLogin('codice'); impostaModoLogin(modoLogin); $('#form-login').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const email = String(f.get('email') || '').trim().toLowerCase();
+    let email = String(f.get('email') || '').trim().toLowerCase(); const codice = normalizzaCodiceTesserino(f.get('codice') || '');
     const password = String(f.get('password') || '');
     const pulsante = e.target.querySelector('button[type="submit"]');
     const el = $('#errore');
@@ -393,7 +393,7 @@ function mostraLogin(messaggio = '') {
     pulsante.textContent = 'Accesso in corso…';
     try {
       await Promise.race([
-        fbAuth.signInWithEmailAndPassword(auth, email, password),
+        (async () => { if (modoLogin === 'codice') { if (!/^210\d{10}$/.test(codice)) throw Object.assign(new Error('codice-non-valido'), { code: 'codice-non-valido' }); const snapCodice = await fs.getDoc(fs.doc(db, 'loginCodici', codice)); email = snapCodice.exists() ? String(snapCodice.data().email || '').trim().toLowerCase() : ''; if (!email) throw Object.assign(new Error('codice-non-valido'), { code: 'codice-non-valido' }); } return fbAuth.signInWithEmailAndPassword(auth, email, password); })(),
         new Promise((_, reject) => setTimeout(() => reject(new Error('timeout-accesso')), 20000))
       ]);
     } catch (err) {
@@ -402,9 +402,9 @@ function mostraLogin(messaggio = '') {
         ? 'Accesso troppo lento: controlla la connessione e riprova.'
         : err?.code === 'auth/too-many-requests'
           ? 'Troppi tentativi: aspetta qualche minuto e riprova.'
-          : err?.code === 'auth/network-request-failed'
+          : err?.code === 'auth/network-request-failed' || err?.code === 'unavailable'
             ? 'Connessione assente o instabile: riprova tra poco.'
-            : 'Email o password non corretti.';
+            : modoLogin === 'codice' ? 'Codice o password non corretti' : 'Email o password non corretti.';
       pulsante.disabled = false;
       pulsante.textContent = 'Entra';
     }
