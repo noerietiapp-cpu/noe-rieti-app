@@ -10,4 +10,4 @@ self.addEventListener('activate', e => {
   })());
 });
 
-// Versione anti-cache 54 (sezione Meteo): forza pulizia cache sui dispositivi.
+// Versione anti-cache 55 (doppio login email/codice tesserino): forza pulizia cache sui dispositivi.
