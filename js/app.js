@@ -121,40 +121,66 @@ function frazionePelle(pixels, larghezza, r) {
       const i = (y * larghezza + x) * 4, R = pixels[i], G = pixels[i + 1], B = pixels[i + 2];
       const cb = 128 - 0.168736 * R - 0.331264 * G + 0.5 * B;
       const cr = 128 + 0.5 * R - 0.418688 * G - 0.081312 * B;
-      if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && R > 60 && R >= G && G >= B - 15) pelle++;
+      if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && R > 60 && R - G >= 8 && G >= B - 15 && G - B <= 80) pelle++;
       totale++;
     }
   }
   return totale ? pelle / totale : 0;
 }
+function accountSedeH24(nome) {
+  return /\bh\s*24\b/i.test(String(nome || ''));
+}
 async function contieneViso(sorgente) {
   const bmp = await bitmapDaFoto(sorgente);
   try {
     if ('FaceDetector' in window) {
-      try {
-        const volti = await new FaceDetector({ fastMode: true }).detect(bmp);
-        if (volti.length) return true;
-      } catch { /* si passa al controllo locale */ }
+      for (const fastMode of [true, false]) {
+        try {
+          const volti = await new FaceDetector({ fastMode }).detect(bmp);
+          if (volti.length) return true;
+        } catch { /* si passa al controllo locale */ }
+      }
     }
     await caricaRilevatoreViso();
-    const scala = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
-    const w = Math.max(1, Math.round(bmp.width * scala));
-    const h = Math.max(1, Math.round(bmp.height * scala));
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(bmp, 0, 0, w, h);
-    const pixels = ctx.getImageData(0, 0, w, h).data;
-    const trovati = window.tracking.ViolaJones.detect(pixels, w, h, 1.5, 1.1, 1, 0,
-      window.tracking.ViolaJones.classifiers.face);
-    // Il solo Haar scambia loghi/oggetti per visi: si richiede anche
-    // una quota minima di tonalità pelle dentro il rettangolo trovato.
-    return trovati.some(r => frazionePelle(pixels, w, r) >= 0.18);
+    // Più dimensioni e correzioni luce/contrasto: foto viso vere ma
+    // piccole, scure o compresse non devono essere segnalate.
+    for (const lato of [420, 300]) {
+      const scala = Math.min(1, lato / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scala));
+      const h = Math.max(1, Math.round(bmp.height * scala));
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const originale = ctx.getImageData(0, 0, w, h).data;
+      for (const [gamma, contrasto] of [[1, 1], [0.75, 1.15]]) {
+        const pixels = new Uint8ClampedArray(originale);
+        if (gamma !== 1 || contrasto !== 1) {
+          for (let i = 0; i < pixels.length; i += 4) {
+            for (let k = 0; k < 3; k++) {
+              let v = 255 * Math.pow(pixels[i + k] / 255, gamma);
+              pixels[i + k] = Math.max(0, Math.min(255, (v - 128) * contrasto + 128));
+            }
+          }
+        }
+        for (const [scalaIniziale, fattore] of [[1, 1.1], [1.5, 1.08]]) {
+          const trovati = window.tracking.ViolaJones.detect(pixels, w, h,
+            scalaIniziale, fattore, 1, 0, window.tracking.ViolaJones.classifiers.face);
+          // Il solo Haar scambia loghi/oggetti per visi: si richiede anche
+          // tonalità pelle nel rettangolo, soglia più bassa per visi veri
+          // con barba/ombra/casco parziale.
+          if (trovati.some(r => r.width * r.height >= w * h * 0.004 &&
+              frazionePelle(originale, w, r) >= 0.10)) return true;
+        }
+      }
+    }
+    return false;
   } finally {
     bmp.close?.();
   }
 }
-async function fotoVolontarioValidata(file) {
+async function fotoVolontarioValidata(file, nome) {
+  if (accountSedeH24(nome)) return comprimiFoto(file, 500); // sede H24: non è una persona
   let ok;
   try {
     ok = await contieneViso(file);
@@ -404,7 +430,7 @@ function mostraRegistrazione() {
     const fotoFile = f.get('foto');
     if (!fotoFile || !fotoFile.size) return alert('La foto è obbligatoria.');
     try {
-      const foto = await fotoVolontarioValidata(fotoFile);
+      const foto = await fotoVolontarioValidata(fotoFile, f.get('nome'));
       const cred = await fbAuth.createUserWithEmailAndPassword(auth, f.get('email'), f.get('password'));
       await fs.setDoc(fs.doc(db, 'registrazioniInAttesa', cred.user.uid), {
         nome: f.get('nome'), email: f.get('email'), telefono: f.get('telefono'),
@@ -732,7 +758,7 @@ async function vistaGenerica(nome) {
         dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
         const foto = f.get('foto');
         try {
-          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto);
+          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto, dati.nome || v.nome);
         } catch (err) { return alert(err.message); }
         await salvaRecord('volontari', dati, id);
         modale.remove(); vai('volontari');
@@ -1446,7 +1472,7 @@ async function vistaVolontari() {
         return `<article class="scheda">
           <div class="volontario-top">
             ${v.foto ? `<div class="foto-volontario"><img class="foto" src="${v.foto}" alt="Foto ${esc(v.nome)}"></div>` : '<div></div>'}
-            ${isManager() && v.foto && esitoVisoFotoEsistenti.get(v.id) === false ? '<p class="errore"><strong>Foto senza viso: da sostituire</strong></p>' : ''}
+            ${isManager() && v.foto && !accountSedeH24(v.nome) && esitoVisoFotoEsistenti.get(v.id) === false ? '<p class="errore"><strong>Foto senza viso: da sostituire</strong></p>' : ''}
             <div class="medaglie-box"><strong>Corsi</strong>${medaglieHtml(v)}</div>
           </div>
           <h3>${esc(v.nome)} <span class="badge giallo">${esc(v.ruolo || '')}</span></h3>
@@ -1511,7 +1537,7 @@ async function vistaVolontari() {
         dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
         const foto = f.get('foto');
         try {
-          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto);
+          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto, dati.nome || v.nome);
         } catch (err) { return alert(err.message); }
         await salvaRecord('volontari', dati, id);
         modale.remove(); vai('volontari');
@@ -1541,7 +1567,7 @@ async function vistaVolontari() {
     // segnala soltanto, non cancella né modifica nulla.
     (async () => {
       for (const v of volontari) {
-        if (!v.foto || esitoVisoFotoEsistenti.has(v.id)) continue;
+        if (!v.foto || accountSedeH24(v.nome) || esitoVisoFotoEsistenti.has(v.id)) continue;
         try { esitoVisoFotoEsistenti.set(v.id, await contieneViso(v.foto)); }
         catch { esitoVisoFotoEsistenti.set(v.id, null); }
         if (esitoVisoFotoEsistenti.get(v.id) === false && sezione === 'volontari') {
@@ -1766,7 +1792,7 @@ async function vistaDocumentazione() {
         dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
         const foto = f.get('foto');
         try {
-          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto);
+          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto, dati.nome || v.nome);
         } catch (err) { return alert(err.message); }
         await salvaRecord('volontari', dati, id);
         modale.remove(); vai('volontari');
