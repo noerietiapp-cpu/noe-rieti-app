@@ -728,6 +728,212 @@ function medaglieHtml(v) {
   return `<div class="medaglie">${CORSI.filter(([nome]) => suoi.includes(nome))
     .map(([nome, icona]) => `<span class="medaglia" title="${esc(nome)}"><span class="medaglia-icona">${icona}</span><span>${esc(nome)}</span></span>`).join('')}</div>`;
 }
+// ---------- statistiche volontario (PDF) ----------
+function calcolaStatisticheVolontario(v, storico) {
+  const chiave = normNome(v.nome);
+  const suoi = [];
+  for (const s of storico || []) {
+    const d = durataOre(s.oraInizio, s.oraFine);
+    if (d === null) continue; // stesso criterio di orePerVolontario/scheda
+    const op = operatoriServizio(s).find(o => normNome(o.nome) === chiave);
+    if (op) suoi.push({ s, op, ore: op.oreOperatore ?? d });
+  }
+  suoi.sort((a, b) => String(a.s.data || '').localeCompare(String(b.s.data || '')));
+  const perTipo = TIPI_SERVIZIO.map(tipo => ({ tipo, servizi: 0, ore: 0 }));
+  const ruoli = new Map(), mezzi = new Map();
+  let ore = 0, km = 0, conMezzo = 0;
+  const ora = Date.now();
+  let ultimoMese = 0, ultimoTrimestre = 0;
+  for (const { s, op, ore: h } of suoi) {
+    ore += h;
+    const tipo = TIPI_SERVIZIO.includes(s.tipo) ? s.tipo : 'Altro';
+    const riga = perTipo.find(t => t.tipo === tipo);
+    riga.servizi++; riga.ore += h;
+    const ruoloOp = String(op.ruoloOperativo || op.ruolo || '').trim();
+    for (const r of ruoloOp.split(/\s*\+\s*|,/).map(x => x.trim()).filter(Boolean))
+      ruoli.set(r, (ruoli.get(r) || 0) + 1);
+    const mezzo = String(s.mezzo || '').trim();
+    if (mezzo && !/nessun mezzo/i.test(mezzo)) {
+      conMezzo++;
+      mezzi.set(mezzo, (mezzi.get(mezzo) || 0) + 1);
+    }
+    const k = Number(s.kmPercorsi);
+    if (Number.isFinite(k) && k > 0 && k <= 1000) km += k;
+    const quando = Date.parse(s.data);
+    if (Number.isFinite(quando)) {
+      if (ora - quando <= 30 * 864e5 && quando <= ora) ultimoMese++;
+      if (ora - quando <= 90 * 864e5 && quando <= ora) ultimoTrimestre++;
+    }
+  }
+  const mezzoPiuUsato = [...mezzi.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '—';
+  return {
+    servizi: suoi.length, ore, media: suoi.length ? ore / suoi.length : 0,
+    ultimoMese, ultimoTrimestre, perTipo,
+    ruoli: [...ruoli.entries()].sort((a, b) => b[1] - a[1]),
+    mezzoPiuUsato, km: Math.round(km), conMezzo,
+    primo: suoi[0]?.s || null, ultimo: suoi[suoi.length - 1]?.s || null,
+    orePattugliamento: perTipo.filter(t => t.tipo.startsWith('Pattugliamento'))
+      .reduce((t, r) => t + r.ore, 0)
+  };
+}
+function dataIt(data) {
+  const m = String(data || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : (data || '—');
+}
+function profiloVolontario(st) {
+  const attivi = st.perTipo.filter(t => t.servizi > 0)
+    .sort((a, b) => b.servizi - a.servizi);
+  if (!attivi.length)
+    return 'Nessun servizio registrato nello storico: il profilo si formerà con i primi servizi svolti.';
+  const nome = t => t.tipo === 'Pattugliamento AIB' ? 'pattugliamento AIB'
+    : t.tipo.charAt(0).toLowerCase() + t.tipo.slice(1);
+  const principali = attivi.slice(0, 2).map(nome).join(' e ');
+  const altri = attivi.slice(2, 4).map(nome).join(' e ');
+  const meno = attivi[attivi.length - 1];
+  let testo = `Dai servizi svolti risulta portato soprattutto per il ${principali}`;
+  if (altri) testo += `, con buona presenza in ${altri}`;
+  testo += '.';
+  if (attivi.length > 2 && meno.servizi < attivi[0].servizi)
+    testo += ` Meno impiegato in ${nome(meno)}.`;
+  return testo;
+}
+async function generaPdfStatistiche(v, storico) {
+  const st = calcolaStatisticheVolontario(v, storico);
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  // Filigrana: logo grigio come nei report, 20% opacità, dietro a tutto
+  try {
+    const filigrana = await immagineDataUrl('assets/logo-noe-grigio-report.jpg');
+    doc.saveGraphicsState();
+    doc.setGState(new doc.GState({ opacity: 0.20 }));
+    const lw = 470, lh = lw * 592 / 683;
+    doc.addImage(filigrana, 'JPEG', (W - lw) / 2, (H - lh) / 2, lw, lh);
+    doc.restoreGraphicsState();
+  } catch { /* senza filigrana il documento resta valido */ }
+  // Banda blu + striscia gialla piccola
+  doc.setFillColor(11, 31, 58); doc.rect(0, 0, W, 78, 'F');
+  doc.setFillColor(237, 255, 0); doc.rect(0, 78, W, 10, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(19);
+  doc.text('N.O.E. Rieti - Statistiche', W / 2, 48, { align: 'center' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text('Protezione Civile - Codice 210', W / 2, 66, { align: 'center' });
+  // Nome centrato
+  doc.setTextColor(17, 17, 17); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
+  doc.text(String(v.nome || ''), W / 2, 118, { align: 'center' });
+  // Informazioni lato destro
+  const corsi = Array.isArray(v.corsi) && v.corsi.length ? v.corsi.join(', ') : '—';
+  const ruoliTxt = st.ruoli.length
+    ? st.ruoli.map(([r, n]) => `${r} ${n}`).join(' - ') : '—';
+  const info = [
+    `Ruolo: ${v.ruolo || 'VOLONTARIO'}`,
+    `Corsi: ${corsi}`,
+    `Servizi totali: ${st.servizi}`,
+    `Ore totali: ${fmtOre(st.ore)}`,
+    `Media: ${st.servizi ? fmtOre(st.media) : '—'}`,
+    `Ultimo mese: ${st.ultimoMese} servizi`,
+    'Ultimo servizio:',
+    st.ultimo ? `${dataIt(st.ultimo.data)} ${st.ultimo.tipo || ''}` : '—',
+    'Primo servizio:',
+    st.primo ? `${dataIt(st.primo.data)} ${st.primo.tipo || ''}` : '—',
+    'Mezzo più usato:', st.mezzoPiuUsato,
+    `Km percorsi: ${st.km} km`,
+    ruoliTxt
+  ];
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5);
+  let iy = 150;
+  for (const riga of info)
+    for (const parte of doc.splitTextToSize(riga, 205)) { doc.text(parte, 350, iy); iy += 17; }
+  // Grafico a tela di ragno centrato, tutti i tipi di servizio
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
+  doc.text('Servizi per tipo', 192, 175, { align: 'center' });
+  const n = st.perTipo.length, cx = 192, cy = 330, R = 112;
+  const max = Math.max(1, ...st.perTipo.map(t => t.servizi));
+  const punto = (i, f) => {
+    const a = Math.PI / 2 - 2 * Math.PI * i / n;
+    return [cx + R * f * Math.cos(a), cy - R * f * Math.sin(a)];
+  };
+  doc.setLineWidth(0.7);
+  for (const ring of [0.25, 0.5, 0.75, 1]) {
+    doc.setDrawColor(187, 187, 187);
+    for (let i = 0; i < n; i++) {
+      const [x1, y1] = punto(i, ring), [x2, y2] = punto((i + 1) % n, ring);
+      doc.line(x1, y1, x2, y2);
+    }
+  }
+  doc.setFontSize(7.5);
+  st.perTipo.forEach((t, i) => {
+    const [x2, y2] = punto(i, 1);
+    doc.setDrawColor(187, 187, 187); doc.line(cx, cy, x2, y2);
+    const a = Math.PI / 2 - 2 * Math.PI * i / n;
+    const lx = cx + (R + 36) * Math.cos(a), ly = cy - (R + 22) * Math.sin(a);
+    const righe = doc.splitTextToSize(`${t.tipo} (${t.servizi})`, 64);
+    righe.forEach((riga, j) => doc.text(riga, lx, ly + j * 8, { align: 'center' }));
+  });
+  const vertici = st.perTipo.map((t, i) => punto(i, t.servizi / max));
+  doc.saveGraphicsState();
+  doc.setGState(new doc.GState({ opacity: 0.35 }));
+  doc.setFillColor(243, 86, 15);
+  doc.lines(vertici.slice(1).map(([x, y], i) =>
+    [x - vertici[i][0], y - vertici[i][1]]), vertici[0][0], vertici[0][1], [1, 1], 'F', true);
+  doc.restoreGraphicsState();
+  doc.setDrawColor(243, 86, 15); doc.setFillColor(243, 86, 15); doc.setLineWidth(2);
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = vertici[i], [x2, y2] = vertici[(i + 1) % n];
+    doc.line(x1, y1, x2, y2); doc.circle(x1, y1, 3, 'F');
+  }
+  // Foto volontario in basso a sinistra, bordo blu
+  const fx = 56, fy = H - 78 - 110, fs = 110;
+  doc.setFillColor(221, 221, 221); doc.roundedRect(fx, fy, fs, fs, 8, 8, 'F');
+  let fotoOk = false;
+  if (v.foto && /^data:image\//.test(v.foto)) {
+    try {
+      const props = doc.getImageProperties(v.foto);
+      const scala = Math.min(fs / props.width, fs / props.height);
+      const w = props.width * scala, h = props.height * scala;
+      doc.addImage(v.foto, fx + (fs - w) / 2, fy + (fs - h) / 2, w, h);
+      fotoOk = true;
+    } catch { fotoOk = false; }
+  }
+  if (!fotoOk) {
+    doc.setFillColor(102, 102, 102);
+    doc.circle(fx + fs / 2, fy + 42, 20, 'F');
+    doc.ellipse(fx + fs / 2, fy + 88, 33, 20, 'F');
+  }
+  doc.setDrawColor(0, 87, 255); doc.setLineWidth(3);
+  doc.roundedRect(fx, fy, fs, fs, 8, 8, 'S');
+  doc.setTextColor(17, 17, 17); doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
+  doc.text('Foto volontario', fx + fs / 2, fy + fs + 14, { align: 'center' });
+  // Riepilogo in basso al centro
+  const frequente = [...st.perTipo].sort((a, b) => b.servizi - a.servizi)[0];
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+  doc.text('Riepilogo', 190, H - 175);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  const riepilogo = [
+    'Tipo più frequente:',
+    frequente && frequente.servizi ? `${frequente.tipo} (${frequente.servizi})` : '—',
+    `Ore pattugliamento: ${fmtOre(st.orePattugliamento)}`,
+    `Servizi con mezzo: ${st.conMezzo}/${st.servizi}`,
+    `Ultimo trimestre: ${st.ultimoTrimestre}`
+  ];
+  riepilogo.forEach((riga, i) => doc.text(riga, 190, H - 159 + i * 15));
+  // Profilo del volontario in basso a destra, bordo giallo
+  const bx = W - 235, by = H - 58 - 132, bw = 195, bh = 132;
+  doc.setDrawColor(237, 255, 0); doc.setLineWidth(3);
+  doc.roundedRect(bx, by, bw, bh, 8, 8, 'S');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+  doc.text('Profilo del volontario', bx + 10, by + 20);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+  doc.splitTextToSize(profiloVolontario(st), bw - 20)
+    .forEach((riga, i) => doc.text(riga, bx + 10, by + 38 + i * 12));
+  // Piè di pagina sede legale / C.F.
+  doc.setFontSize(7.5);
+  doc.text('Nucleo Operativo Emergenza - Rieti ODV', 56, H - 42);
+  doc.text(`Sede legale: ${SEDE_LEGALE_NOE} - C.F. ${CF_NOE}`, 56, H - 30);
+  const nomeFile = 'Statistiche-' + String(v.nome || 'volontario')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-') + '.pdf';
+  doc.save(nomeFile);
+}
 async function vistaVolontari() {
   const [volontari, storico] = await Promise.all([leggiSezione('volontari'), leggiSezione('storico')]);
   const ore = new Map(orePerVolontario(storico).map(v => [normNome(v.nome), v]));
@@ -750,11 +956,20 @@ async function vistaVolontari() {
             CF ${esc(v.codiceFiscale || '—')} · Gruppo sanguigno ${esc(v.gruppoSanguigno || '—')}</p>
             <p class="muted">${esc(v.note || '')}</p>`
           : `<p class="muted">Contatti riservati ai responsabili.</p>`}
-          ${isManager() ? `<div class="azioni"><button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button>
+          <div class="azioni"><button class="btn secondario piccolo" data-statistiche="${v.id}">Statistiche PDF</button>
+          ${isManager() ? `<button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button>
             <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi</button>
-            <button class="btn secondario piccolo" data-modifica-volontario="${v.id}">Modifica scheda</button></div>` : ''}
+            <button class="btn secondario piccolo" data-modifica-volontario="${v.id}">Modifica scheda</button>` : ''}</div>
         </article>`;
       }).join('') || '<p class="muted">Nessun volontario.</p>';
+    document.querySelectorAll('[data-statistiche]').forEach(b => b.onclick = async () => {
+      const v = volontari.find(x => x.id === b.dataset.statistiche);
+      if (!v || b.disabled) return;
+      b.disabled = true; const testo = b.textContent; b.textContent = 'Creazione PDF…';
+      try { await generaPdfStatistiche(v, storico); }
+      catch (err) { alert('Errore creazione statistiche: ' + (err.message || err)); }
+      b.disabled = false; b.textContent = testo;
+    });
     document.querySelectorAll('[data-ruolo]').forEach(b => b.onclick = () => {   const v = volontari.find(x => x.id === b.dataset.ruolo);   if (!v) return;   const modale = apriModale(`Ruolo di ${v.nome}`, `     <form id="form-ruolo">       <label>Nuovo ruolo<select name="ruolo">${RUOLI.map(r => `<option value="${r}"${r === v.ruolo ? ' selected' : ''}>${r}</option>`).join('')}</select></label>       <p class="muted">Il salvataggio aggiorna la scheda volontario e l'utente registrato collegato, da cui derivano i permessi.</p>       <button class="btn" type="submit">Salva ruolo</button>     </form>`);   modale.querySelector('#form-ruolo').onsubmit = async e => {     e.preventDefault();     const ruolo = new FormData(e.target).get('ruolo');     try {       await salvaRecord('volontari', { ...v, ruolo }, v.id);       const utenti = await leggiSezione('users', true);       const email = (v.email || '').trim().toLowerCase();       const utente = utenti.find(u => email && (u.email || '').trim().toLowerCase() === email)         || utenti.find(u => (u.nome || '').trim().toLowerCase() === (v.nome || '').trim().toLowerCase());       if (!utente) throw new Error('scheda volontario aggiornata, ma nessun utente registrato collegato per email o nome: permessi non aggiornati');       await salvaRecord('users', { ...utente, ruolo }, utente.id);       cache.delete('volontari');       modale.close();       vai('volontari');       alert(`Ruolo di ${v.nome} salvato: ${ruolo}. Permessi aggiornati.`);     } catch (err) {       cache.delete('volontari');       alert('Errore salvataggio ruolo: ' + (err.message || err));     }   }; });
     document.querySelectorAll('[data-modifica-volontario]').forEach(b => b.onclick = () => {
       const v = volontari.find(x => x.id === b.dataset.modificaVolontario);
