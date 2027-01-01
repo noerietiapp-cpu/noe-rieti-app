@@ -133,7 +133,7 @@ service cloud.firestore {
       allow update: if false;
     }
 
-    // Tutto il resto: negato.
+    match /loginCodici/{codice} { allow get: if true; allow list: if false; allow create, update, delete: if manager(); } // Login codice tesserino: get singolo anche prima dell'accesso, list vietata, scrittura solo Manager approvati.
     match /{document=**} {
       allow read, write: if false;
     }
