@@ -171,7 +171,9 @@ async function avvia() {
   if (DEMO) {
     utente = { uid: 'demo', email: 'demo@demo.invalid' };
     profilo = { nome: 'Creatore App (demo)', ruolo: 'RESP. APP', approvato: true };
-    return mostraApp();
+    mostraApp();
+    gestisciDownloadStatisticheQr();
+    return;
   }
   if (!configPronta) return mostraConfigMancante();
   let appMod;
@@ -219,6 +221,7 @@ async function avvia() {
     if (feedbackBloccante) sezione = 'feedback';
     registraApertura('registrato');
     mostraApp();
+    gestisciDownloadStatisticheQr();
   });
 }
 function intestazioneLogin() {
@@ -246,7 +249,9 @@ function mostraInAttesa() {
   $('#esci').onclick = () => fbAuth.signOut(auth);
 }
 function mostraLogin(messaggio = '') {
+  const daQr = new URLSearchParams(location.search).has('statistiche');
   appEl.innerHTML = intestazioneLogin() + `
+    ${daQr ? `<div class="avviso">Accedi con il tuo account N.O.E. per scaricare le statistiche del volontario.</div>` : ''}
     ${messaggio ? `<div class="ok">${esc(messaggio)}</div>` : ''}
     <form id="form-login">
       <label>Email <input type="email" name="email" required autocomplete="username"></label>
@@ -519,6 +524,7 @@ async function vistaFeedback() {
     await fs.setDoc(fs.doc(db, 'feedback', idFeedbackMese()), dati, { merge: true });
     feedbackMeseInviato = true; feedbackBloccante = false;
     vai('panoramica');
+    gestisciDownloadStatisticheQr();
   };
 }
 
@@ -934,11 +940,415 @@ async function generaPdfStatistiche(v, storico) {
     .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-') + '.pdf';
   doc.save(nomeFile);
 }
+// ---------- tesserino volontario, codice a barre e QR statistiche ----------
+// Codice deterministico dall'id record: stabile, diverso per volontario,
+// non salvato in Firestore e non modificabile da nessuno (sola lettura).
+function codiceTesserino(v) {
+  const base = String(v?.id || v?.email || v?.nome || '');
+  let h = 14695981039346656037n;
+  for (let i = 0; i < base.length; i++) {
+    h ^= BigInt(base.charCodeAt(i));
+    h = (h * 1099511628211n) & ((1n << 64n) - 1n);
+  }
+  return '210' + String(h % 10000000000n).padStart(10, '0');
+}
+function formattaCodiceTesserino(codice) {
+  const c = String(codice || '');
+  return [c.slice(0, 3), c.slice(3, 7), c.slice(7, 11), c.slice(11)]
+    .filter(Boolean).join(' ');
+}
+const normalizzaCodiceTesserino = c =>
+  String(c || '').replace(/\D/g, '');
+function trovaVolontarioDaCodice(volontari, codice) {
+  const cercato = normalizzaCodiceTesserino(codice);
+  if (!cercato) return null;
+  return (volontari || []).find(v =>
+    normalizzaCodiceTesserino(codiceTesserino(v)) === cercato) || null;
+}
+function urlStatisticheQr(v) {
+  return location.origin + location.pathname +
+    '?statistiche=' + encodeURIComponent(codiceTesserino(v));
+}
+// Code128 (sottoinsiemi B+C per il formato NOE210-0123456789), disegnato
+// localmente: nessuna libreria e nessun servizio esterno.
+const CODE128_LARGHEZZE = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
+function valoriCode128(testo) {
+  const t = String(testo);
+  const valori = [];
+  if (/^\d{4,}$/.test(t)) {
+    let resto = t;
+    if (t.length % 2) { valori.push(104, t.charCodeAt(0) - 32, 99); resto = t.slice(1); }
+    else valori.push(105); // Start C
+    for (let i = 0; i < resto.length; i += 2) valori.push(Number(resto.slice(i, i + 2)));
+  } else {
+    valori.push(104); // Start B
+    for (const ch of t) valori.push(ch.charCodeAt(0) - 32);
+  }
+  let somma = valori[0];
+  for (let i = 1; i < valori.length; i++) somma += valori[i] * i;
+  valori.push(somma % 103); // carattere di controllo
+  valori.push(106); // Stop
+  return valori;
+}
+function moduliCode128(testo) {
+  let moduli = '';
+  for (const v of valoriCode128(testo)) {
+    const larghezze = CODE128_LARGHEZZE[v];
+    for (let i = 0; i < larghezze.length; i++)
+      moduli += (i % 2 === 0 ? '1' : '0').repeat(Number(larghezze[i]));
+  }
+  return moduli;
+}
+// QR locale (byte mode, correzione M, versioni 1-6): matrice di moduli 0/1.
+function matriceQr(testo) {
+  const bytes = [...new TextEncoder().encode(String(testo))];
+  const TABELLA = { 1:[10,1,16], 2:[16,1,28], 3:[26,1,44], 4:[18,2,64], 5:[24,2,86], 6:[16,4,108] };
+  let versione = 0;
+  for (let v = 1; v <= 6; v++) if (bytes.length <= TABELLA[v][2] - 2) { versione = v; break; }
+  if (!versione) throw new Error('Testo troppo lungo per il QR locale');
+  const [ecPerBlocco, blocchi, datiTotali] = TABELLA[versione];
+  // Flusso dati: modo byte (0100), lunghezza 8 bit, dati, terminatore, pad
+  const bit = [];
+  const aggiungi = (val, n) => { for (let i = n - 1; i >= 0; i--) bit.push((val >>> i) & 1); };
+  aggiungi(0b0100, 4); aggiungi(bytes.length, 8);
+  for (const b of bytes) aggiungi(b, 8);
+  const capacita = datiTotali * 8;
+  for (let i = 0; i < 4 && bit.length < capacita; i++) bit.push(0);
+  while (bit.length % 8) bit.push(0);
+  const dati = [];
+  for (let i = 0; i < bit.length; i += 8)
+    dati.push(bit.slice(i, i + 8).reduce((a, b) => a * 2 + b, 0));
+  for (let pad = 0xec; dati.length < datiTotali; pad ^= 0xec ^ 0x11) dati.push(pad);
+  // Reed-Solomon su GF(256), polinomio primitivo 0x11d
+  const EXP = new Array(512), LOG = new Array(256);
+  for (let i = 0, x = 1; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+  for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+  const mul = (a, b) => a && b ? EXP[LOG[a] + LOG[b]] : 0;
+  let generatore = [1];
+  for (let i = 0; i < ecPerBlocco; i++) {
+    const nuovo = new Array(generatore.length + 1).fill(0);
+    for (let j = 0; j < generatore.length; j++) {
+      nuovo[j] ^= mul(generatore[j], EXP[i]);
+      nuovo[j + 1] ^= generatore[j];
+    }
+    generatore = nuovo;
+  }
+  const restoEc = blocco => {
+    const r = new Array(ecPerBlocco).fill(0);
+    for (const b of blocco) {
+      const fattore = b ^ r.shift(); r.push(0);
+      for (let i = 0; i < ecPerBlocco; i++) r[i] ^= mul(generatore[ecPerBlocco - 1 - i], fattore);
+    }
+    return r;
+  };
+  const perBlocco = datiTotali / blocchi;
+  const blocchiDati = [], blocchiEc = [];
+  for (let i = 0; i < blocchi; i++) {
+    const blocco = dati.slice(i * perBlocco, (i + 1) * perBlocco);
+    blocchiDati.push(blocco); blocchiEc.push(restoEc(blocco));
+  }
+  const sequenza = [];
+  for (let i = 0; i < perBlocco; i++) for (const b of blocchiDati) sequenza.push(b[i]);
+  for (let i = 0; i < ecPerBlocco; i++) for (const b of blocchiEc) sequenza.push(b[i]);
+  const bitFinali = [];
+  for (const b of sequenza) aggiungiByte(bitFinali, b);
+  function aggiungiByte(arr, b) { for (let i = 7; i >= 0; i--) arr.push((b >>> i) & 1); }
+  if (versione >= 2) for (let i = 0; i < 7; i++) bitFinali.push(0); // bit residui
+  // Matrice e moduli funzione
+  const lato = 17 + versione * 4;
+  const mod = Array.from({ length: lato }, () => new Array(lato).fill(0));
+  const funzione = Array.from({ length: lato }, () => new Array(lato).fill(false));
+  const poni = (x, y, val) => { if (x >= 0 && x < lato && y >= 0 && y < lato) { mod[y][x] = val; funzione[y][x] = true; } };
+  for (let i = 0; i < lato; i++) { poni(i, 6, i % 2 === 0 ? 1 : 0); poni(6, i, i % 2 === 0 ? 1 : 0); }
+  const finder = (cx, cy) => {
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const d = Math.max(Math.abs(dx), Math.abs(dy));
+      poni(cx + dx, cy + dy, d === 3 || d <= 1 ? 1 : 0);
+    }
+  };
+  finder(3, 3); finder(lato - 4, 3); finder(3, lato - 4);
+  const allineamento = { 2:[6,18], 3:[6,22], 4:[6,26], 5:[6,30], 6:[6,34] }[versione] || [];
+  for (const cy of allineamento) for (const cx of allineamento) {
+    if ((cx === 6 && cy === 6) || (cx === 6 && cy === lato - 7) || (cx === lato - 7 && cy === 6)) continue;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+      poni(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1 ? 1 : 0);
+  }
+  // Riserva informazioni formato e modulo scuro
+  for (let i = 0; i <= 5; i++) { poni(8, i, 0); poni(i, 8, 0); }
+  poni(8, 7, 0); poni(8, 8, 0); poni(7, 8, 0);
+  for (let i = 0; i < 8; i++) poni(lato - 1 - i, 8, 0);
+  for (let i = 0; i < 7; i++) poni(8, lato - 1 - i, 0);
+  poni(8, lato - 8, 1);
+  // Dati a zigzag dal basso a destra, maschera 0: (riga+colonna) pari
+  let indice = 0;
+  for (let destra = lato - 1; destra >= 1; destra -= 2) {
+    if (destra === 6) destra = 5;
+    for (let vert = 0; vert < lato; vert++) {
+      for (let j = 0; j < 2; j++) {
+        const x = destra - j;
+        const y = ((destra + 1) & 2) === 0 ? lato - 1 - vert : vert;
+        if (!funzione[y][x]) {
+          let val = indice < bitFinali.length ? bitFinali[indice++] : 0;
+          if ((x + y) % 2 === 0) val ^= 1;
+          mod[y][x] = val;
+        }
+      }
+    }
+  }
+  // Informazioni formato: correzione M (00), maschera 0
+  const formatoDati = 0;
+  let resto = formatoDati;
+  for (let i = 0; i < 10; i++) resto = (resto << 1) ^ ((resto >>> 9) * 0x537);
+  const formato = ((formatoDati << 10) | resto) ^ 0x5412;
+  const bitFormato = i => (formato >>> i) & 1;
+  for (let i = 0; i <= 5; i++) mod[i][8] = bitFormato(i);
+  mod[7][8] = bitFormato(6); mod[8][8] = bitFormato(7); mod[8][7] = bitFormato(8);
+  for (let i = 9; i < 15; i++) mod[8][14 - i] = bitFormato(i);
+  for (let i = 0; i < 8; i++) mod[8][lato - 1 - i] = bitFormato(i);
+  for (let i = 8; i < 15; i++) mod[lato - 15 + i][8] = bitFormato(i);
+  mod[lato - 8][8] = 1;
+  return mod;
+}
+function disegnaQrPdf(doc, testo, x, y, latoPt) {
+  const matrice = matriceQr(testo);
+  const n = matrice.length, quiete = 4;
+  const modulo = latoPt / (n + quiete * 2);
+  doc.setFillColor(255, 255, 255); doc.rect(x, y, latoPt, latoPt, 'F');
+  doc.setFillColor(0, 0, 0);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++)
+    if (matrice[r][c]) doc.rect(x + (c + quiete) * modulo, y + (r + quiete) * modulo, modulo + 0.15, modulo + 0.15, 'F');
+}
+async function fotoRitagliataDataUrl(v, rapporto) {
+  if (!v.foto) return null;
+  const img = await new Promise((ok, ko) => {
+    const i = new Image();
+    if (!/^data:/.test(v.foto)) i.crossOrigin = 'anonymous';
+    i.onload = () => ok(i); i.onerror = ko; i.src = v.foto;
+  });
+  let sw = img.naturalWidth, sh = img.naturalHeight, sx = 0, sy = 0;
+  if (sw / sh > rapporto) { const nuovo = sh * rapporto; sx = (sw - nuovo) / 2; sw = nuovo; }
+  else { const nuovo = sw / rapporto; sy = (sh - nuovo) / 2; sh = nuovo; }
+  const canvas = document.createElement('canvas');
+  canvas.width = 312; canvas.height = Math.round(312 / rapporto);
+  canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.88);
+}
+async function logoContenutoPdf(doc, percorso, x, y, box) {
+  try {
+    const data = await immagineDataUrl(percorso);
+    const props = doc.getImageProperties(data);
+    const scala = Math.min(box / props.width, box / props.height);
+    const w = props.width * scala, h = props.height * scala;
+    doc.addImage(data, 'PNG', x + (box - w) / 2, y + (box - h) / 2, w, h);
+  } catch { /* logo mancante: il tesserino resta valido */ }
+}
+async function generaPdfTesserino(v) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const W = doc.internal.pageSize.getWidth();
+  const mm = 72 / 25.4, cw = 85.6 * mm, ch = 54 * mm; // carta di credito
+  const x = (W - cw) / 2;
+  const codice = codiceTesserino(v);
+  const scadenza = v.scadenzaTesserino || v.scadenza ||
+    `31/12/${new Date().getFullYear() + 1}`;
+  doc.setTextColor(102, 102, 102); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text('Tesserino volontario - grandezza carta di credito 85,6 x 54 mm - stampare al 100%',
+    W / 2, 60, { align: 'center' });
+  // ---------- fronte ----------
+  const y = 100;
+  doc.saveGraphicsState();
+  doc.roundedRect(x, y, cw, ch, 10, 10);
+  if (doc.clip) doc.clip();
+  doc.setFillColor(255, 255, 255); doc.rect(x, y, cw, ch, 'F');
+  try {
+    const filigrana = await immagineDataUrl('assets/logo-noe-grigio-report.jpg');
+    doc.saveGraphicsState();
+    doc.setGState(new doc.GState({ opacity: 0.13 }));
+    doc.addImage(filigrana, 'JPEG', x + cw / 2 - 65, y + ch / 2 - 32, 130, 112);
+    doc.restoreGraphicsState();
+  } catch { /* senza filigrana */ }
+  doc.setFillColor(11, 31, 58); doc.rect(x, y, cw, 42, 'F');
+  doc.setFillColor(237, 255, 0); doc.rect(x, y + 42, cw, 5, 'F');
+  await logoContenutoPdf(doc, 'assets/logo-noe.png', x + 6, y + 4, 34);
+  await logoContenutoPdf(doc, 'assets/logo-pc-lazio.png', x + cw - 40, y + 4, 34);
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
+  doc.text('N.O.E. Rieti - Protezione Civile', x + cw / 2, y + 20, { align: 'center' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5);
+  doc.text('Codice 210', x + cw / 2, y + 33, { align: 'center' });
+  // Foto verticale più lunga, ritaglio centrale senza deformarla
+  const fx = x + 12, fy = y + ch - 12 - 78, fw = 52, fh = 78;
+  doc.setFillColor(221, 221, 221); doc.roundedRect(fx, fy, fw, fh, 6, 6, 'F');
+  let fotoOk = false;
+  try {
+    const foto = await fotoRitagliataDataUrl(v, fw / fh);
+    if (foto) { doc.addImage(foto, 'JPEG', fx, fy, fw, fh); fotoOk = true; }
+  } catch { fotoOk = false; }
+  if (!fotoOk) {
+    doc.setFillColor(102, 102, 102);
+    doc.circle(fx + fw / 2, fy + 26, 12, 'F');
+    doc.ellipse(fx + fw / 2, fy + 62, 17, 14, 'F');
+  }
+  doc.setDrawColor(0, 87, 255); doc.setLineWidth(2);
+  doc.roundedRect(fx, fy, fw, fh, 6, 6, 'S');
+  // Dati più a destra
+  const tx = x + 118;
+  let ty = y + 68;
+  doc.setTextColor(17, 17, 17); doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+  for (const riga of doc.splitTextToSize(String(v.nome || ''), cw - 128)) {
+    doc.text(riga, tx, ty); ty += 13;
+  }
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+  const corsi = Array.isArray(v.corsi) && v.corsi.length ? v.corsi.join(', ') : '—';
+  const righe = [
+    `Ruolo: ${v.ruolo || 'VOLONTARIO'}`,
+    `Corsi: ${corsi}`,
+    ...(v.gruppoSanguigno ? [`Gruppo sanguigno: ${v.gruppoSanguigno}`] : []),
+    `Scadenza: ${dataIt(scadenza)}`
+  ];
+  for (const riga of righe)
+    for (const parte of doc.splitTextToSize(riga, cw - 128)) { doc.text(parte, tx, ty); ty += 13; }
+  doc.restoreGraphicsState();
+  doc.setDrawColor(11, 31, 58); doc.setLineWidth(1);
+  doc.roundedRect(x, y, cw, ch, 10, 10, 'S');
+  // ---------- retro ----------
+  const y2 = y + ch + 50;
+  doc.saveGraphicsState();
+  doc.roundedRect(x, y2, cw, ch, 10, 10);
+  if (doc.clip) doc.clip();
+  doc.setFillColor(11, 31, 58); doc.rect(x, y2, cw, ch, 'F');
+  doc.setFillColor(237, 255, 0); doc.rect(x, y2, cw, 8, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+  doc.text('Nucleo Operativo Emergenza - Rieti ODV', x + cw / 2, y2 + 24, { align: 'center' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5);
+  doc.text(`Via Luigi Padronetti s.n.c., 02100 Rieti (RI) - C.F. ${CF_NOE}`,
+    x + cw / 2, y2 + 36, { align: 'center' });
+  // Codice a barre Code128 al centro su fondo bianco
+  const bx = x + 12, by = y2 + 44, bw = cw - 24, bh = 42;
+  doc.setFillColor(255, 255, 255); doc.roundedRect(bx, by, bw, bh, 6, 6, 'F');
+  const moduli = moduliCode128(codice);
+  const quiete = 10, modulo = bw / (moduli.length + quiete * 2);
+  doc.setFillColor(0, 0, 0);
+  for (let i = 0; i < moduli.length; i++)
+    if (moduli[i] === '1')
+      doc.rect(bx + (quiete + i) * modulo, by + 5, modulo + 0.1, 26, 'F');
+  doc.setTextColor(17, 17, 17); doc.setFontSize(7);
+  doc.text(formattaCodiceTesserino(codice), x + cw / 2, by + 39, { align: 'center' });
+  doc.setTextColor(255, 255, 255); doc.setFontSize(7);
+  doc.text('In caso di ritrovamento contattare il Nucleo', x + cw / 2 - 18, y2 + ch - 24, { align: 'center' });
+  doc.text('Tesserino personale, non cedibile', x + cw / 2 - 18, y2 + ch - 13, { align: 'center' });
+  // QR piccolo in basso a destra: statistiche del volontario (dopo accesso)
+  disegnaQrPdf(doc, urlStatisticheQr(v), x + cw - 52, y2 + ch - 52, 42);
+  doc.restoreGraphicsState();
+  doc.setDrawColor(11, 31, 58); doc.setLineWidth(1);
+  doc.roundedRect(x, y2, cw, ch, 10, 10, 'S');
+  doc.setTextColor(102, 102, 102); doc.setFontSize(9);
+  doc.text('Fronte sopra, retro sotto - ritagliare lungo il bordo',
+    W / 2, y2 + ch + 24, { align: 'center' });
+  const nomeFile = 'Tesserino-' + String(v.nome || 'volontario')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-') + '.pdf';
+  doc.save(nomeFile);
+}
+// Download statistiche da QR: solo dopo accesso approvato, nessun dato esposto prima
+let downloadQrInCorso = false;
+async function gestisciDownloadStatisticheQr() {
+  const codice = new URLSearchParams(location.search).get('statistiche');
+  if (!codice || downloadQrInCorso || feedbackBloccante) return;
+  downloadQrInCorso = true;
+  try {
+    const [volontari, storico] = await Promise.all(
+      [leggiSezione('volontari'), leggiSezione('storico')]);
+    const v = trovaVolontarioDaCodice(volontari, codice);
+    if (!v) { alert('Codice tesserino non trovato: statistiche non scaricate.'); return; }
+    await generaPdfStatistiche(v, storico);
+    const url = new URL(location.href);
+    url.searchParams.delete('statistiche');
+    history.replaceState(null, '', url);
+  } catch (err) {
+    alert('Errore download statistiche: ' + (err.message || err));
+  } finally { downloadQrInCorso = false; }
+}
 async function vistaVolontari() {
   const [volontari, storico] = await Promise.all([leggiSezione('volontari'), leggiSezione('storico')]);
   const ore = new Map(orePerVolontario(storico).map(v => [normNome(v.nome), v]));
   $('#contenuto').innerHTML = `<h2>Volontari</h2>
+    <section class="carta ricerca-codice">
+      <h3>Ricerca codice tesserino</h3>
+      <p class="muted">Inserisci o incolla il codice numerico del tesserino, oppure scansionalo con la fotocamera.</p>
+      <input id="codice-tesserino" type="text" inputmode="numeric" autocomplete="off"
+        placeholder="Es. 210 4829 1735 06">
+      <div class="azioni">
+        <button class="btn" id="cerca-codice">Cerca codice</button>
+        <button class="btn secondario" id="scansiona-codice" hidden>Scansiona con fotocamera</button>
+      </div>
+      <video id="video-scansione" playsinline muted hidden
+        style="width:100%;border-radius:.8rem;margin-top:.7rem"></video>
+      <div id="risultato-codice"></div>
+    </section>
     <input class="ricerca" id="cerca" type="search" placeholder="Cerca volontario…"><div id="lista"></div>`;
+  const mostraRisultatoCodice = codice => {
+    const box = $('#risultato-codice');
+    const v = trovaVolontarioDaCodice(volontari, codice);
+    if (!v) {
+      box.innerHTML = `<p class="errore" style="margin-top:.7rem">Codice tesserino non trovato. Controlla le cifre e riprova.</p>`;
+      return;
+    }
+    const st = calcolaStatisticheVolontario(v, storico);
+    box.innerHTML = `<article class="scheda" style="margin-top:.7rem">
+      ${v.foto ? `<img class="foto" src="${v.foto}" alt="Foto ${esc(v.nome)}" style="max-width:140px">` : ''}
+      <h3>${esc(v.nome)} <span class="badge giallo">${esc(v.ruolo || '')}</span></h3>
+      <p>Corsi: ${esc(Array.isArray(v.corsi) && v.corsi.length ? v.corsi.join(', ') : '—')}</p>
+      ${isManager() ? `<p>Gruppo sanguigno: ${esc(v.gruppoSanguigno || '—')}</p>` : ''}
+      <p><strong>${st.servizi}</strong> servizi · <strong>${fmtOre(st.ore)}</strong> totali</p>
+      <p><strong>Tipo di volontario:</strong> ${esc(profiloVolontario(st))}</p>
+      <div class="codice-tesserino-box">
+        <div class="codice-tesserino-testa"><span>Codice tesserino</span><span>non modificabile</span></div>
+        <div class="codice-tesserino-numero">${esc(formattaCodiceTesserino(codiceTesserino(v)))}</div>
+      </div>
+    </article>`;
+  };
+  $('#cerca-codice').onclick = () => mostraRisultatoCodice($('#codice-tesserino').value);
+  $('#codice-tesserino').addEventListener('keydown', e => {
+    if (e.key === 'Enter') mostraRisultatoCodice(e.target.value);
+  });
+  if ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia) {
+    const btnScan = $('#scansiona-codice');
+    btnScan.hidden = false;
+    btnScan.onclick = async () => {
+      const video = $('#video-scansione');
+      let stream = null, timer = null;
+      const ferma = () => {
+        if (timer) clearInterval(timer);
+        stream?.getTracks().forEach(t => t.stop());
+        video.hidden = true; btnScan.disabled = false; btnScan.textContent = 'Scansiona con fotocamera';
+      };
+      try {
+        const detector = new BarcodeDetector({ formats: ['code_128', 'qr_code'] });
+        stream = await navigator.mediaDevices.getUserMedia(
+          { video: { facingMode: 'environment' }, audio: false });
+        video.srcObject = stream; video.hidden = false;
+        await video.play();
+        btnScan.disabled = true; btnScan.textContent = 'Scansione in corso…';
+        timer = setInterval(async () => {
+          try {
+            const trovati = await detector.detect(video);
+            if (!trovati.length) return;
+            let valore = trovati[0].rawValue || '';
+            try {
+              const param = new URL(valore).searchParams.get('statistiche');
+              if (param) valore = param;
+            } catch { /* codice a barre numerico */ }
+            $('#codice-tesserino').value = formattaCodiceTesserino(normalizzaCodiceTesserino(valore));
+            ferma();
+            mostraRisultatoCodice(valore);
+          } catch { /* fotogramma non leggibile: continua */ }
+        }, 350);
+        setTimeout(() => { if (timer) { ferma(); } }, 60000);
+      } catch (err) {
+        ferma();
+        alert('Fotocamera non disponibile: inserisci il codice a mano.');
+      }
+    };
+  }
   const disegna = filtro => {
     $('#lista').innerHTML = volontari
       .filter(v => v.nome.toLowerCase().includes(filtro.toLowerCase()))
@@ -956,7 +1366,12 @@ async function vistaVolontari() {
             CF ${esc(v.codiceFiscale || '—')} · Gruppo sanguigno ${esc(v.gruppoSanguigno || '—')}</p>
             <p class="muted">${esc(v.note || '')}</p>`
           : `<p class="muted">Contatti riservati ai responsabili.</p>`}
-          <div class="azioni"><button class="btn secondario piccolo" data-statistiche="${v.id}">Statistiche PDF</button>
+          <div class="codice-tesserino-box">
+            <div class="codice-tesserino-testa"><span>Codice tesserino</span><span>non modificabile</span></div>
+            <div class="codice-tesserino-numero">${esc(formattaCodiceTesserino(codiceTesserino(v)))}</div>
+          </div>
+          <div class="azioni"><button class="btn btn-pdf-volontario piccolo" data-statistiche="${v.id}">Statistiche PDF</button>
+          <button class="btn btn-pdf-volontario piccolo" data-tesserino="${v.id}">Tesserino PDF</button>
           ${isManager() ? `<button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button>
             <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi</button>
             <button class="btn secondario piccolo" data-modifica-volontario="${v.id}">Modifica scheda</button>` : ''}</div>
@@ -968,6 +1383,14 @@ async function vistaVolontari() {
       b.disabled = true; const testo = b.textContent; b.textContent = 'Creazione PDF…';
       try { await generaPdfStatistiche(v, storico); }
       catch (err) { alert('Errore creazione statistiche: ' + (err.message || err)); }
+      b.disabled = false; b.textContent = testo;
+    });
+    document.querySelectorAll('[data-tesserino]').forEach(b => b.onclick = async () => {
+      const v = volontari.find(x => x.id === b.dataset.tesserino);
+      if (!v || b.disabled) return;
+      b.disabled = true; const testo = b.textContent; b.textContent = 'Creazione PDF…';
+      try { await generaPdfTesserino(v); }
+      catch (err) { alert('Errore creazione tesserino: ' + (err.message || err)); }
       b.disabled = false; b.textContent = testo;
     });
     document.querySelectorAll('[data-ruolo]').forEach(b => b.onclick = () => {   const v = volontari.find(x => x.id === b.dataset.ruolo);   if (!v) return;   const modale = apriModale(`Ruolo di ${v.nome}`, `     <form id="form-ruolo">       <label>Nuovo ruolo<select name="ruolo">${RUOLI.map(r => `<option value="${r}"${r === v.ruolo ? ' selected' : ''}>${r}</option>`).join('')}</select></label>       <p class="muted">Il salvataggio aggiorna la scheda volontario e l'utente registrato collegato, da cui derivano i permessi.</p>       <button class="btn" type="submit">Salva ruolo</button>     </form>`);   modale.querySelector('#form-ruolo').onsubmit = async e => {     e.preventDefault();     const ruolo = new FormData(e.target).get('ruolo');     try {       await salvaRecord('volontari', { ...v, ruolo }, v.id);       const utenti = await leggiSezione('users', true);       const email = (v.email || '').trim().toLowerCase();       const utente = utenti.find(u => email && (u.email || '').trim().toLowerCase() === email)         || utenti.find(u => (u.nome || '').trim().toLowerCase() === (v.nome || '').trim().toLowerCase());       if (!utente) throw new Error('scheda volontario aggiornata, ma nessun utente registrato collegato per email o nome: permessi non aggiornati');       await salvaRecord('users', { ...utente, ruolo }, utente.id);       cache.delete('volontari');       modale.close();       vai('volontari');       alert(`Ruolo di ${v.nome} salvato: ${ruolo}. Permessi aggiornati.`);     } catch (err) {       cache.delete('volontari');       alert('Errore salvataggio ruolo: ' + (err.message || err));     }   }; });
