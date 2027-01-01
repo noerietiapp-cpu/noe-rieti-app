@@ -80,6 +80,91 @@ async function comprimiFoto(file, maxLarghezza) {
     larghezza = Math.round(larghezza * 0.8);
   }
 }
+
+// ---------- controllo viso foto volontario (sul dispositivo) ----------
+// Solo presenza di un viso, nessun riconoscimento identità/biometria,
+// nessuna foto inviata a servizi esterni per l'analisi.
+// Prima FaceDetector nativo se disponibile, altrimenti modello Haar
+// locale (tracking.js, js/vendor/, caricato solo al bisogno).
+let promessaRilevatoreViso = null;
+function caricaScriptLocale(src) {
+  return new Promise((ok, ko) => {
+    const el = document.createElement('script');
+    el.src = src; el.onload = ok; el.onerror = ko;
+    document.head.appendChild(el);
+  });
+}
+function caricaRilevatoreViso() {
+  if (window.tracking?.ViolaJones?.classifiers?.face) return Promise.resolve();
+  if (!promessaRilevatoreViso) {
+    promessaRilevatoreViso = (async () => {
+      await caricaScriptLocale('js/vendor/tracking-min.js?v=1');
+      await caricaScriptLocale('js/vendor/face-min.js?v=1');
+      if (!window.tracking?.ViolaJones?.classifiers?.face) throw new Error('rilevatore non disponibile');
+    })().catch(err => { promessaRilevatoreViso = null; throw err; });
+  }
+  return Promise.race([promessaRilevatoreViso,
+    new Promise((_, ko) => setTimeout(() => ko(new Error('timeout caricamento controllo viso')), 15000))]);
+}
+async function bitmapDaFoto(sorgente) {
+  if (typeof sorgente === 'string') {
+    const blob = await (await fetch(sorgente)).blob();
+    return createImageBitmap(blob, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(blob));
+  }
+  return createImageBitmap(sorgente, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(sorgente));
+}
+function frazionePelle(pixels, larghezza, r) {
+  let pelle = 0, totale = 0;
+  const x1 = Math.min(larghezza, r.x + r.width);
+  for (let y = r.y; y < r.y + r.height; y++) {
+    for (let x = r.x; x < x1; x++) {
+      const i = (y * larghezza + x) * 4, R = pixels[i], G = pixels[i + 1], B = pixels[i + 2];
+      const cb = 128 - 0.168736 * R - 0.331264 * G + 0.5 * B;
+      const cr = 128 + 0.5 * R - 0.418688 * G - 0.081312 * B;
+      if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && R > 60 && R >= G && G >= B - 15) pelle++;
+      totale++;
+    }
+  }
+  return totale ? pelle / totale : 0;
+}
+async function contieneViso(sorgente) {
+  const bmp = await bitmapDaFoto(sorgente);
+  try {
+    if ('FaceDetector' in window) {
+      try {
+        const volti = await new FaceDetector({ fastMode: true }).detect(bmp);
+        if (volti.length) return true;
+      } catch { /* si passa al controllo locale */ }
+    }
+    await caricaRilevatoreViso();
+    const scala = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scala));
+    const h = Math.max(1, Math.round(bmp.height * scala));
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const pixels = ctx.getImageData(0, 0, w, h).data;
+    const trovati = window.tracking.ViolaJones.detect(pixels, w, h, 1.5, 1.1, 1, 0,
+      window.tracking.ViolaJones.classifiers.face);
+    // Il solo Haar scambia loghi/oggetti per visi: si richiede anche
+    // una quota minima di tonalità pelle dentro il rettangolo trovato.
+    return trovati.some(r => frazionePelle(pixels, w, r) >= 0.18);
+  } finally {
+    bmp.close?.();
+  }
+}
+async function fotoVolontarioValidata(file) {
+  let ok;
+  try {
+    ok = await contieneViso(file);
+  } catch (err) {
+    throw new Error('Controllo viso non riuscito: riprova, se persiste usa un\'altra foto con il viso ben visibile.');
+  }
+  if (!ok) throw new Error('Serve una foto con il viso visibile: scegli una foto frontale, a colori, con il viso scoperto e abbastanza grande.');
+  return comprimiFoto(file, 500);
+}
+const esitoVisoFotoEsistenti = new Map();
 function leggiFileBase64(file) {
   return new Promise((ok, ko) => {
     const r = new FileReader();
@@ -305,7 +390,7 @@ function mostraRegistrazione() {
       <label>Email <input type="email" name="email" required autocomplete="username"></label>
       <label>Telefono <input name="telefono" inputmode="tel"></label>
       <label>Codice fiscale <input name="codiceFiscale" maxlength="16" style="text-transform:uppercase"></label>
-      <label>Foto (obbligatoria) <input type="file" name="foto" accept="image/*" required></label>
+      <label>Foto con il viso visibile (obbligatoria) <input type="file" name="foto" accept="image/*" required></label>
       <label>Password <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
       <div class="errore" id="errore" hidden></div>
       <button class="btn" type="submit">Invia registrazione</button>
@@ -319,7 +404,7 @@ function mostraRegistrazione() {
     const fotoFile = f.get('foto');
     if (!fotoFile || !fotoFile.size) return alert('La foto è obbligatoria.');
     try {
-      const foto = await comprimiFoto(fotoFile, 500);
+      const foto = await fotoVolontarioValidata(fotoFile);
       const cred = await fbAuth.createUserWithEmailAndPassword(auth, f.get('email'), f.get('password'));
       await fs.setDoc(fs.doc(db, 'registrazioniInAttesa', cred.user.uid), {
         nome: f.get('nome'), email: f.get('email'), telefono: f.get('telefono'),
@@ -330,7 +415,8 @@ function mostraRegistrazione() {
       mostraLogin('Registrazione inviata: in attesa di approvazione.');
     } catch (err) {
       const el = $('#errore'); el.hidden = false;
-      el.textContent = 'Registrazione non riuscita: ' + (err.code === 'auth/email-already-in-use' ? 'email già registrata.' : 'controlla i dati e riprova.');
+      el.textContent = err.message && /viso/i.test(err.message) ? err.message
+        : 'Registrazione non riuscita: ' + (err.code === 'auth/email-already-in-use' ? 'email già registrata.' : 'controlla i dati e riprova.');
     }
   };
 }
@@ -645,7 +731,9 @@ async function vistaGenerica(nome) {
         dati.note = f.get('note');
         dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
         const foto = f.get('foto');
-        if (foto && foto.size) dati.foto = await comprimiFoto(foto, 500);
+        try {
+          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto);
+        } catch (err) { return alert(err.message); }
         await salvaRecord('volontari', dati, id);
         modale.remove(); vai('volontari');
       };
@@ -1358,6 +1446,7 @@ async function vistaVolontari() {
         return `<article class="scheda">
           <div class="volontario-top">
             ${v.foto ? `<div class="foto-volontario"><img class="foto" src="${v.foto}" alt="Foto ${esc(v.nome)}"></div>` : '<div></div>'}
+            ${isManager() && v.foto && esitoVisoFotoEsistenti.get(v.id) === false ? '<p class="errore"><strong>Foto senza viso: da sostituire</strong></p>' : ''}
             <div class="medaglie-box"><strong>Corsi</strong>${medaglieHtml(v)}</div>
           </div>
           <h3>${esc(v.nome)} <span class="badge giallo">${esc(v.ruolo || '')}</span></h3>
@@ -1421,7 +1510,9 @@ async function vistaVolontari() {
         dati.note = f.get('note');
         dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
         const foto = f.get('foto');
-        if (foto && foto.size) dati.foto = await comprimiFoto(foto, 500);
+        try {
+          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto);
+        } catch (err) { return alert(err.message); }
         await salvaRecord('volontari', dati, id);
         modale.remove(); vai('volontari');
       };
@@ -1445,6 +1536,23 @@ async function vistaVolontari() {
   };
   disegna('');
   $('#cerca').oninput = e => disegna(e.target.value);
+  if (isManager()) {
+    // Controllo in sottofondo, uno alla volta, delle foto già presenti:
+    // segnala soltanto, non cancella né modifica nulla.
+    (async () => {
+      for (const v of volontari) {
+        if (!v.foto || esitoVisoFotoEsistenti.has(v.id)) continue;
+        try { esitoVisoFotoEsistenti.set(v.id, await contieneViso(v.foto)); }
+        catch { esitoVisoFotoEsistenti.set(v.id, null); }
+        if (esitoVisoFotoEsistenti.get(v.id) === false && sezione === 'volontari') {
+          const cerca = $('#cerca');
+          if (cerca) disegna(cerca.value);
+        }
+        await new Promise(r => setTimeout(r, 60));
+        if (sezione !== 'volontari') break;
+      }
+    })();
+  }
 }
 // ---------- turni / servizi ----------
 function schedaTurno(t) {
@@ -1657,7 +1765,9 @@ async function vistaDocumentazione() {
         dati.note = f.get('note');
         dati.corsi = [...e.target.querySelectorAll('input[name=corso]:checked')].map(x => x.value);
         const foto = f.get('foto');
-        if (foto && foto.size) dati.foto = await comprimiFoto(foto, 500);
+        try {
+          if (foto && foto.size) dati.foto = await fotoVolontarioValidata(foto);
+        } catch (err) { return alert(err.message); }
         await salvaRecord('volontari', dati, id);
         modale.remove(); vai('volontari');
       };
