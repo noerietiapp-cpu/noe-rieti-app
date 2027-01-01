@@ -31,6 +31,14 @@ const ruolo = () => (profilo?.ruolo || 'VOLONTARIO').toUpperCase();
 const isManager = () => ruolo() !== 'VOLONTARIO';
 const isSuper = () => ['RESP. APP','RESP. AIB'].includes(ruolo());
 const isCreatore = () => ruolo() === 'RESP. APP';
+// Tesserino PDF: responsabili tutti, volontario normale solo il proprio.
+function puoScaricareTesserino(v) {
+  if (isManager()) return true;
+  const miaEmail = String(utente?.email || '').trim().toLowerCase();
+  if (miaEmail && String(v?.email || '').trim().toLowerCase() === miaEmail) return true;
+  const mioNome = String(profilo?.nome || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return !!mioNome && String(v?.nome || '').trim().toLowerCase().replace(/\s+/g, ' ') === mioNome;
+}
 
 // ---------- utilità dati ----------
 function parseDettaglio(v) {
@@ -1486,7 +1494,7 @@ async function vistaVolontari() {
             <div class="codice-tesserino-numero">${esc(formattaCodiceTesserino(codiceTesserino(v)))}</div>
           </div>
           <div class="azioni"><button class="btn btn-pdf-volontario piccolo" data-statistiche="${v.id}">Statistiche PDF</button>
-          <button class="btn btn-pdf-volontario piccolo" data-tesserino="${v.id}">Tesserino PDF</button>
+          ${puoScaricareTesserino(v) ? `<button class="btn btn-pdf-volontario piccolo" data-tesserino="${v.id}">Tesserino PDF</button>` : ''}
           ${isManager() ? `<button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button>
             <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi</button>
             <button class="btn secondario piccolo" data-modifica-volontario="${v.id}">Modifica scheda</button>` : ''}</div>
@@ -1502,7 +1510,7 @@ async function vistaVolontari() {
     });
     document.querySelectorAll('[data-tesserino]').forEach(b => b.onclick = async () => {
       const v = volontari.find(x => x.id === b.dataset.tesserino);
-      if (!v || b.disabled) return;
+      if (!v || b.disabled || !puoScaricareTesserino(v)) return;
       b.disabled = true; const testo = b.textContent; b.textContent = 'Creazione PDF…';
       try { await generaPdfTesserino(v); }
       catch (err) { alert('Errore creazione tesserino: ' + (err.message || err)); }
