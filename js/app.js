@@ -31,7 +31,7 @@ const ruolo = () => (profilo?.ruolo || 'VOLONTARIO').toUpperCase();
 const isManager = () => ruolo() !== 'VOLONTARIO';
 const isSuper = () => ['RESP. APP','RESP. AIB'].includes(ruolo());
 const isCreatore = () => ruolo() === 'RESP. APP';
-// Tesserino PDF: responsabili tutti, volontario normale solo il proprio.
+// Tesserino e statistiche PDF: responsabili tutti, volontario normale solo i propri.
 function puoScaricareTesserino(v) {
   if (isManager()) return true;
   const miaEmail = String(utente?.email || '').trim().toLowerCase();
@@ -39,6 +39,7 @@ function puoScaricareTesserino(v) {
   const mioNome = String(profilo?.nome || '').trim().toLowerCase().replace(/\s+/g, ' ');
   return !!mioNome && String(v?.nome || '').trim().toLowerCase().replace(/\s+/g, ' ') === mioNome;
 }
+const puoScaricareStatistiche = v => puoScaricareTesserino(v);
 
 // ---------- utilità dati ----------
 function parseDettaglio(v) {
@@ -1381,6 +1382,13 @@ async function gestisciDownloadStatisticheQr() {
       [leggiSezione('volontari'), leggiSezione('storico')]);
     const v = trovaVolontarioDaCodice(volontari, codice);
     if (!v) { alert('Codice tesserino non trovato: statistiche non scaricate.'); return; }
+    if (!puoScaricareStatistiche(v)) {
+      alert('Puoi scaricare solo le tue statistiche. Per quelle di un altro volontario serve un responsabile.');
+      const url = new URL(location.href);
+      url.searchParams.delete('statistiche');
+      history.replaceState(null, '', url);
+      return;
+    }
     await generaPdfStatistiche(v, storico);
     const url = new URL(location.href);
     url.searchParams.delete('statistiche');
@@ -1493,7 +1501,7 @@ async function vistaVolontari() {
             <div class="codice-tesserino-testa"><span>Codice tesserino</span><span>non modificabile</span></div>
             <div class="codice-tesserino-numero">${esc(formattaCodiceTesserino(codiceTesserino(v)))}</div>
           </div>
-          <div class="azioni"><button class="btn btn-pdf-volontario piccolo" data-statistiche="${v.id}">Statistiche PDF</button>
+          <div class="azioni">${puoScaricareStatistiche(v) ? `<button class="btn btn-pdf-volontario piccolo" data-statistiche="${v.id}">Statistiche PDF</button>` : ''}
           ${puoScaricareTesserino(v) ? `<button class="btn btn-pdf-volontario piccolo" data-tesserino="${v.id}">Tesserino PDF</button>` : ''}
           ${isManager() ? `<button class="btn secondario piccolo" data-ruolo="${v.id}">Cambia ruolo</button>
             <button class="btn secondario piccolo" data-corsi="${v.id}">Corsi</button>
@@ -1502,7 +1510,7 @@ async function vistaVolontari() {
       }).join('') || '<p class="muted">Nessun volontario.</p>';
     document.querySelectorAll('[data-statistiche]').forEach(b => b.onclick = async () => {
       const v = volontari.find(x => x.id === b.dataset.statistiche);
-      if (!v || b.disabled) return;
+      if (!v || b.disabled || !puoScaricareStatistiche(v)) return;
       b.disabled = true; const testo = b.textContent; b.textContent = 'Creazione PDF…';
       try { await generaPdfStatistiche(v, storico); }
       catch (err) { alert('Errore creazione statistiche: ' + (err.message || err)); }
