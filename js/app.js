@@ -14,6 +14,26 @@ function testoConLink(testo) {
     return `<a href="${pulita}" target="_blank" rel="noopener">${pulita}</a>${coda}`;
   });
 }
+// Titolo avviso allerta: colore corrispondente + cerchietto pieno (solo presentazione).
+function titoloAvviso(titolo) {
+  const m = String(titolo ?? '').toLowerCase().match(/allerta\s+(arancione|gialla|giallo|rossa|rosso|verde)/);
+  if (!m) return `<h3>${esc(titolo)}</h3>`;
+  const colore = { arancione:'arancione', gialla:'gialla', giallo:'gialla', rossa:'rossa', rosso:'rossa', verde:'verde' }[m[1]];
+  return `<h3 class="titolo-allerta allerta-${colore}"><span class="cerchietto-allerta" aria-hidden="true"></span>${esc(titolo)}</h3>`;
+}
+// Ordinamento avvisi: più nuovo prima, per data/ora di creazione (dati invariati).
+function istanteAvviso(v) {
+  if (!v) return 0;
+  if (typeof v === 'number') return v;
+  if (typeof v.toDate === 'function') return v.toDate().getTime() || 0;
+  if (typeof v.seconds === 'number') return v.seconds * 1000;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? 0 : t;
+}
+function ordinaAvvisi(a, b) {
+  const chiave = r => istanteAvviso(r.creatoIl) || istanteAvviso(r.dataPubblicazione) || istanteAvviso(r.aggiornatoIl);
+  return chiave(b) - chiave(a) || istanteAvviso(b.aggiornatoIl) - istanteAvviso(a.aggiornatoIl);
+}
 const oggi = () => new Date().toISOString().slice(0, 10);
 const DEMO = new URLSearchParams(location.search).has('demo');
 
@@ -595,7 +615,7 @@ async function vistaPanoramica() {
     ${isManager() && scadenze.length ? `<h3>Scadenze mezzi vicine</h3><div class="carta">` +
       scadenze.map(s => `<p class="attenzione">⚠ <strong>${esc(s.mezzo)}</strong> — ${esc(s.tipo)}: ${esc(s.data)}</p>`).join('') + `</div>` : ''}
     <h3>Ultimi avvisi</h3>
-    ${bacheca.slice(0, 3).map(a => `<div class="scheda"><h3>${esc(a.titolo)}</h3>${a.foto?`<img class="foto foto-bacheca" src="${a.foto}" alt="Foto avviso" data-ingrandisci-foto title="Tocca per ingrandire">`:''}<p>${testoConLink(a.testo)}</p>
+    ${[...bacheca].sort(ordinaAvvisi).slice(0, 3).map(a => `<div class="scheda">${titoloAvviso(a.titolo)}${a.foto?`<img class="foto foto-bacheca" src="${a.foto}" alt="Foto avviso" data-ingrandisci-foto title="Tocca per ingrandire">`:''}<p>${testoConLink(a.testo)}</p>
       <p class="muted">${esc(a.autore || '')} · ${esc(a.dataPubblicazione || '')}</p></div>`).join('') || '<p class="muted">Nessun avviso.</p>'}`;
   document.querySelectorAll('[data-vai]').forEach(b => b.onclick = () => vai(b.dataset.vai));
 }
@@ -670,8 +690,9 @@ function badgeStatoMezzo(stato) {
 const CONFIG = {
   bacheca: { titolo:'Bacheca', crea:() => isManager(), elimina:() => isSuper(),
     campi:[['titolo','Titolo','text',1],['categoria','Categoria','text'],['testo','Testo','textarea',1],['foto','Foto (facoltativa)','foto'],['scadenza','Scadenza','date']],
-    scheda:r => `<h3>${esc(r.titolo)}</h3>${r.foto?`<img class="foto foto-bacheca" src="${r.foto}" alt="Foto avviso ${esc(r.titolo||'')}" data-ingrandisci-foto title="Tocca per ingrandire">`:''}<p>${testoConLink(r.testo)}</p><p class="muted">${esc(r.autore||'')} · ${esc(r.dataPubblicazione||'')} ${r.categoria?'· '+esc(r.categoria):''}</p>`,
-    nuovi:() => ({ autore: profilo.nome, ruoloAutore: ruolo(), dataPubblicazione: oggi(), lettiDa: [] }) },
+    scheda:r => `${titoloAvviso(r.titolo)}${r.foto?`<img class="foto foto-bacheca" src="${r.foto}" alt="Foto avviso ${esc(r.titolo||'')}" data-ingrandisci-foto title="Tocca per ingrandire">`:''}<p>${testoConLink(r.testo)}</p><p class="muted">${esc(r.autore||'')} · ${esc(r.dataPubblicazione||'')} ${r.categoria?'· '+esc(r.categoria):''}</p>`,
+    nuovi:() => ({ autore: profilo.nome, ruoloAutore: ruolo(), dataPubblicazione: oggi(), lettiDa: [] }),
+    ordina: ordinaAvvisi },
   disponibilita: { titolo:'Disponibilità', crea:() => true, elimina:() => true,
     campi:[['data','Data','date',1],['oraInizio','Dalle','time'],['oraFine','Alle','time'],['note','Note','textarea']],
     scheda:r => `<h3>${esc(r.volontario||r.email||'')}</h3><p>${esc(r.data)} ${esc(r.oraInizio||'')}–${esc(r.oraFine||'')}</p><p class="muted">${esc(r.note||'')}</p>`,
