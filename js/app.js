@@ -1674,7 +1674,7 @@ async function vistaTurni() {
   document.querySelectorAll('[data-chiudi]').forEach(b => b.onclick = () =>
     moduloChiudiServizio(turni.find(t => t.id === b.dataset.chiudi)));
   document.querySelectorAll('[data-elimina]').forEach(b => b.onclick = async () => {
-    if (true) /* conferma rimossa temporaneamente per correzione servizio */ { await eliminaRecord('turni', b.dataset.elimina); vai('turni'); }
+    if (confirm('Eliminare il turno attivo?')) { await eliminaRecord('turni', b.dataset.elimina); vai('turni'); }
   });
 }
 async function moduloApriServizio() {
