@@ -591,6 +591,7 @@ async function vistaPanoramica() {
       <h2>NUCLEO OPERATIVO EMERGENZA RIETI</h2>
       <div>PROTEZIONE CIVILE — CODICE 210</div>
       <div class="sede-legale">Sede legale: ${SEDE_LEGALE_NOE} · C.F. ${CF_NOE}</div>
+      <div><strong>Reperibilità H24: <a href="tel:+393793954151">379 395 4151</a></strong> · Emergenze 112</div>
     </section>
     ${compleanni.length ? `<div class="carta compleanno"><span class="torta">🎂</span><div><strong>Auguri ${compleanni.map(v => esc(v.nome)).join(', ')}!</strong><br>Buon compleanno da tutto il N.O.E. Rieti 210.</div></div>` : ''}
     ${registrazioniInAttesa ? `<div class="carta"><strong>${registrazioniInAttesa} registrazione/i in attesa di approvazione.</strong>
@@ -1778,12 +1779,14 @@ function moduloChiudiServizio(t) {
 // ---------- rubrica e documentazione ----------
 async function vistaRubrica() {
   const voci = [...await leggiSezione('rubrica')].sort((a, b) => (a.ordine || 0) - (b.ordine || 0));
+  if (!voci.some(v => String(v.telefono).replace(/\D/g,'').endsWith('3793954151')))
+    voci.splice(1, 0, { id:'reperibilita-h24', nome:'Reperibilità H24 N.O.E. Rieti', telefono:'379 395 4151', ordine:2 });
   $('#contenuto').innerHTML = `<h2>Rubrica Emergenza</h2>
     <input class="ricerca" id="cerca" type="search" placeholder="Cerca ente…"><div id="lista"></div>`;
   const disegna = filtro => {
     $('#lista').innerHTML = voci.filter(v => v.nome.toLowerCase().includes(filtro.toLowerCase()))
       .map(v => `<article class="scheda"><div class="riga"><div>
-        <h3>${esc(v.nome)}</h3><p class="muted">${esc(v.telefono)}</p></div>
+        <h3>${esc(String(v.telefono).replace(/\D/g,'').endsWith('3793954151') && !/H24/i.test(v.nome) ? v.nome.replace(/reperibilit\u00e0/i,'Reperibilità H24') + (/reperibilit/i.test(v.nome)?'':' — Reperibilità H24') : v.nome)}</h3><p class="muted">${esc(v.telefono)}</p></div>
         <div class="spazio"></div>
         <a class="btn" href="tel:${esc(String(v.telefono).replace(/[^+\d]/g,''))}">Chiama</a></div></article>`).join('')
       || '<p class="muted">Nessuna voce.</p>';
