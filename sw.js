@@ -10,4 +10,4 @@ self.addEventListener('activate', e => {
   })());
 });
 
-// Versione anti-cache 57 (titolo allerta Bacheca): forza pulizia cache sui dispositivi.
+// Versione anti-cache 58 (QR libretto mezzi): forza pulizia cache sui dispositivi.

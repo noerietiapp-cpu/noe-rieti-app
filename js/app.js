@@ -688,7 +688,7 @@ function badgeStatoMezzo(stato) {
   return `<span class="badge stato-mezzo ${cfg[0]}"><svg class="faccina" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="9.5" r="1.3" fill="currentColor"/><circle cx="15.5" cy="9.5" r="1.3" fill="currentColor"/><path d="${cfg[1]}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>${esc(stato || '')}</span>`;
 }
 // ---------- sezioni generiche ----------
-const CONFIG = {
+const QR_LIBRETTO=[['l200','assets/qr/qr-l200.png'],['steed','assets/qr/qr-steed.png'],['mahindra','assets/qr/qr-mahindra.png'],['bolero','assets/qr/qr-mahindra.png']]; function qrLibrettoHtml(r){const nome=String(r.nome||'').toLowerCase().replace(/[^a-z0-9]/g,'');const q=QR_LIBRETTO.find(x=>nome.includes(x[0]));if(!q)return '';return '<div class="qr-libretto"><span>QR libretto</span><button type="button" class="qr-libretto-btn" data-qr-libretto="'+q[1]+'" aria-label="Ingrandisci QR libretto"><img src="'+q[1]+'" alt="QR libretto"></button><small>Tocca per ingrandire</small></div>';} function apriQrLibretto(src){const o=document.createElement('div');o.className='qr-libretto-full';o.setAttribute('role','button');o.setAttribute('aria-label','Chiudi QR libretto');o.innerHTML='<img src="'+src+'" alt="QR libretto"><span>QR libretto — tocca per chiudere</span>';o.onclick=()=>{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});o.remove();};document.body.appendChild(o);if(o.requestFullscreen)o.requestFullscreen().catch(()=>{});} const CONFIG = {
   bacheca: { titolo:'Bacheca', crea:() => isManager(), elimina:() => isSuper(),
     campi:[['titolo','Titolo','text',1],['categoria','Categoria','text'],['testo','Testo','textarea',1],['foto','Foto (facoltativa)','foto'],['scadenza','Scadenza','date']],
     scheda:r => `${titoloAvviso(r.titolo)}${r.foto?`<img class="foto foto-bacheca" src="${r.foto}" alt="Foto avviso ${esc(r.titolo||'')}" data-ingrandisci-foto title="Tocca per ingrandire">`:''}<p>${testoConLink(r.testo)}</p><p class="muted">${esc(r.autore||'')} · ${esc(r.dataPubblicazione||'')} ${r.categoria?'· '+esc(r.categoria):''}</p>`,
@@ -714,7 +714,7 @@ const CONFIG = {
       ['scadenzaAssicurazione','Scadenza assicurazione','date'],['scadenzaRevisione','Scadenza revisione','date'],
       ['scadenzaTagliando','Scadenza tagliando','date'],['scadenzaBollo','Scadenza bollo','date'],
       ['foto','Foto','foto'],['note','Note','textarea']],
-    scheda:r => `<h3>${esc(r.nome)} ${badgeStatoMezzo(r.stato)}</h3>
+    scheda:r => `<h3>${esc(r.nome)} ${badgeStatoMezzo(r.stato)}</h3>${qrLibrettoHtml(r)}
       <p>${esc(r.targa||'')} · km ${esc(r.km??'—')} · ${esc(r.carburante||'')}</p>
       ${r.foto?`<img class="foto" src="${r.foto}" alt="Foto ${esc(r.nome)}">`:''}
       <p class="muted">${['Assicurazione','Revisione','Tagliando','Bollo'].map(t=>r['scadenza'+t]?`${t}: ${r['scadenza'+t]}`:'').filter(Boolean).join(' · ')}</p>` },
@@ -837,7 +837,7 @@ function apriModale(titolo, corpoHtml) {
   return sfondo;
 }
 document.addEventListener('click', e => {
-  const img = e.target.closest?.('[data-ingrandisci-foto]');
+  const qrBtn = e.target.closest?.('[data-qr-libretto]'); if (qrBtn) { apriQrLibretto(qrBtn.dataset.qrLibretto); return; } const img = e.target.closest?.('[data-ingrandisci-foto]');
   if (!img) return;
   apriModale('Foto avviso', `<img class="foto foto-ingrandita" src="${img.src}" alt="${esc(img.alt || 'Foto avviso')}">`);
 });
