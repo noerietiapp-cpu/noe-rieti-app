@@ -6,6 +6,14 @@ import { firebaseConfig, configPronta } from './firebase-config.js';
 const $ = s => document.querySelector(s);
 const appEl = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Testo con URL cliccabili: prima escape HTML, poi solo http/https.
+function testoConLink(testo) {
+  return esc(testo).replace(/https?:\/\/[^\s<]+/g, url => {
+    const pulita = url.replace(/[).,;:!?]+$/, '');
+    const coda = url.slice(pulita.length);
+    return `<a href="${pulita}" target="_blank" rel="noopener">${pulita}</a>${coda}`;
+  });
+}
 const oggi = () => new Date().toISOString().slice(0, 10);
 const DEMO = new URLSearchParams(location.search).has('demo');
 
@@ -74,7 +82,7 @@ function mascheraEmail(e) {
   const [a, b] = String(e || '').split('@');
   return b ? `${(a || '').slice(0, 2)}•••@${b}` : '•••';
 }
-async function comprimiFoto(file, maxLarghezza) {
+async function comprimiFoto(file, maxLarghezza, limiteByte = LIMITE_FOTO_BYTE) {
   // 500px profilo / 800px altre, JPEG 0.7, con tetto di peso (secondo passaggio)
   const bmp = await createImageBitmap(file);
   let qualita = 0.7, larghezza = Math.min(bmp.width, maxLarghezza);
@@ -84,7 +92,7 @@ async function comprimiFoto(file, maxLarghezza) {
     canvas.height = Math.round(bmp.height * larghezza / bmp.width);
     canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
     const url = canvas.toDataURL('image/jpeg', qualita);
-    if (url.length * 0.75 <= LIMITE_FOTO_BYTE || tentativo === 3) return url;
+    if (url.length * 0.75 <= limiteByte || tentativo === 3) return url;
     qualita = Math.max(0.45, qualita - 0.12);
     larghezza = Math.round(larghezza * 0.8);
   }
@@ -587,7 +595,7 @@ async function vistaPanoramica() {
     ${isManager() && scadenze.length ? `<h3>Scadenze mezzi vicine</h3><div class="carta">` +
       scadenze.map(s => `<p class="attenzione">⚠ <strong>${esc(s.mezzo)}</strong> — ${esc(s.tipo)}: ${esc(s.data)}</p>`).join('') + `</div>` : ''}
     <h3>Ultimi avvisi</h3>
-    ${bacheca.slice(0, 3).map(a => `<div class="scheda"><h3>${esc(a.titolo)}</h3><p>${esc(a.testo)}</p>
+    ${bacheca.slice(0, 3).map(a => `<div class="scheda"><h3>${esc(a.titolo)}</h3>${a.foto?`<img class="foto foto-bacheca" src="${a.foto}" alt="Foto avviso" data-ingrandisci-foto title="Tocca per ingrandire">`:''}<p>${testoConLink(a.testo)}</p>
       <p class="muted">${esc(a.autore || '')} · ${esc(a.dataPubblicazione || '')}</p></div>`).join('') || '<p class="muted">Nessun avviso.</p>'}`;
   document.querySelectorAll('[data-vai]').forEach(b => b.onclick = () => vai(b.dataset.vai));
 }
@@ -661,8 +669,8 @@ function badgeStatoMezzo(stato) {
 // ---------- sezioni generiche ----------
 const CONFIG = {
   bacheca: { titolo:'Bacheca', crea:() => isManager(), elimina:() => isSuper(),
-    campi:[['titolo','Titolo','text',1],['categoria','Categoria','text'],['testo','Testo','textarea',1],['scadenza','Scadenza','date']],
-    scheda:r => `<h3>${esc(r.titolo)}</h3><p>${esc(r.testo)}</p><p class="muted">${esc(r.autore||'')} · ${esc(r.dataPubblicazione||'')} ${r.categoria?'· '+esc(r.categoria):''}</p>`,
+    campi:[['titolo','Titolo','text',1],['categoria','Categoria','text'],['testo','Testo','textarea',1],['foto','Foto (facoltativa)','foto'],['scadenza','Scadenza','date']],
+    scheda:r => `<h3>${esc(r.titolo)}</h3>${r.foto?`<img class="foto foto-bacheca" src="${r.foto}" alt="Foto avviso ${esc(r.titolo||'')}" data-ingrandisci-foto title="Tocca per ingrandire">`:''}<p>${testoConLink(r.testo)}</p><p class="muted">${esc(r.autore||'')} · ${esc(r.dataPubblicazione||'')} ${r.categoria?'· '+esc(r.categoria):''}</p>`,
     nuovi:() => ({ autore: profilo.nome, ruoloAutore: ruolo(), dataPubblicazione: oggi(), lettiDa: [] }) },
   disponibilita: { titolo:'Disponibilità', crea:() => true, elimina:() => true,
     campi:[['data','Data','date',1],['oraInizio','Dalle','time'],['oraFine','Alle','time'],['note','Note','textarea']],
@@ -806,11 +814,19 @@ function apriModale(titolo, corpoHtml) {
   sfondo.addEventListener('click', e => { if (e.target === sfondo) sfondo.remove(); });
   return sfondo;
 }
+document.addEventListener('click', e => {
+  const img = e.target.closest?.('[data-ingrandisci-foto]');
+  if (!img) return;
+  apriModale('Foto avviso', `<img class="foto foto-ingrandita" src="${img.src}" alt="${esc(img.alt || 'Foto avviso')}">`);
+});
 function campoHtml([nome, etichetta, tipo, obbligatorio, opzioni], valore = '') {
   if (tipo === 'textarea') return `<label>${etichetta}<textarea name="${nome}" ${obbligatorio?'required':''}>${esc(valore)}</textarea></label>`;
   if (tipo === 'select') return `<label>${etichetta}<select name="${nome}">${(opzioni||[]).map(o =>
     `<option ${o===valore?'selected':''}>${esc(o)}</option>`).join('')}</select></label>`;
-  if (tipo === 'foto') return `<label>${etichetta}<input type="file" name="${nome}" accept="image/*"></label>`;
+  if (tipo === 'foto') return `<div class="campo-foto"><label>${etichetta}<input type="file" name="${nome}" accept="image/*" data-foto-input="${nome}"></label>
+    <div data-foto-anteprima="${nome}">${valore?`<img class="foto anteprima-foto" src="${valore}" alt="Anteprima foto">`:''}</div>
+    <button class="btn secondario piccolo" type="button" data-foto-rimuovi="${nome}" ${valore?'':'hidden'}>Rimuovi foto</button>
+    <input type="hidden" name="${nome}Rimossa" value=""></div>`;
   return `<label>${etichetta}<input type="${tipo}" name="${nome}" value="${esc(valore)}"
     ${tipo==='number'?'step="any" inputmode="decimal"':''} ${obbligatorio?'required':''}></label>`;
 }
@@ -820,6 +836,24 @@ function moduloGenerico(nome, cfg, record) {
       ${cfg.campi.map(c => campoHtml(c, record?.[c[0]] ?? (c[2]==='date' ? oggi() : ''))).join('')}
       <button class="btn" type="submit">Salva</button>
     </form>`);
+  modale.querySelectorAll('[data-foto-input]').forEach(inp => {
+    const nomeCampo = inp.dataset.fotoInput;
+    const anteprima = modale.querySelector(`[data-foto-anteprima="${nomeCampo}"]`);
+    const rimuovi = modale.querySelector(`[data-foto-rimuovi="${nomeCampo}"]`);
+    const rimossa = modale.querySelector(`input[name="${nomeCampo}Rimossa"]`);
+    inp.onchange = () => {
+      const file = inp.files?.[0];
+      if (!file) return;
+      rimossa.value = '';
+      const url = URL.createObjectURL(file);
+      anteprima.innerHTML = `<img class="foto anteprima-foto" src="${url}" alt="Anteprima foto">`;
+      rimuovi.hidden = false;
+    };
+    rimuovi.onclick = () => {
+      inp.value = ''; rimossa.value = '1';
+      anteprima.innerHTML = ''; rimuovi.hidden = true;
+    };
+  });
   modale.querySelector('form').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -828,7 +862,9 @@ function moduloGenerico(nome, cfg, record) {
     for (const [campo, , tipo] of cfg.campi) {
       if (tipo === 'foto') {
         const file = f.get(campo);
-        if (file && file.size) dati[campo] = await comprimiFoto(file, 800);
+        if (f.get(campo + 'Rimossa') === '1') dati[campo] = '';
+        else if (file && file.size) dati[campo] = nome === 'bacheca'
+          ? await comprimiFoto(file, 800, 150 * 1024) : await comprimiFoto(file, 800);
       } else {
         const v = f.get(campo);
         dati[campo] = tipo === 'number' && v !== '' ? Number(v) : v;
